@@ -1,0 +1,225 @@
+# Nod v2 for Windows: build the integration branch and publish it as a release.
+#
+# This is separate from windows10-manual.yml on purpose. That workflow builds a pinned
+# upstream tree plus windows10-source.patch, so it cannot contain the Instinct link,
+# sessions, the Agent Chat UI or project-folder mode. This one builds this branch.
+#
+# Two jobs because the runtime images are Linux Docker images: they are prepared on
+# ubuntu (Docker is available there) and the Windows job consumes them prebuilt.
+#
+# Nothing here is signed: NOD_RELEASE_BUILD is left unset, so the installer is unsigned,
+# like the existing win10-* releases. Windows will warn on first run.
+name: Nod v2 Windows build
+run-name: Nod v2 Windows build (${{ inputs.version }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to create or update
+        required: true
+        default: v2
+      draft:
+        description: Keep the release as a draft for review
+        type: boolean
+        default: true
+      branch:
+        description: Branch to build
+        required: true
+        default: integration-all
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nod-v2-windows-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  runtime-images:
+    name: Prepare runtime images (Linux)
+    if: github.repository == 'ebrahimhammad1/nod-windows10-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the branch to build
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+
+      - name: Show what is being built
+        run: |
+          git log --oneline -5
+          git rev-parse HEAD
+          node --version || true
+          docker version || true
+          df -h /
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.23.0
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare --activate
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --reporter=append-only
+
+      - name: Prepare the Windows runtime images
+        env:
+          NOD_RUNTIME_ASSETS: ${{ github.workspace }}/.local/windows-runtime-assets
+        run: node desktop/scripts/prepare-windows-runtime.mjs
+
+      - name: List the prepared assets
+        run: ls -la .local/windows-runtime-assets
+
+      - name: Upload the runtime assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-runtime-assets
+          path: .local/windows-runtime-assets
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build the Windows installer
+    needs: runtime-images
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the branch to build
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+
+      - name: Show what is being built
+        shell: pwsh
+        run: |
+          git log --oneline -5
+          git rev-parse HEAD
+          node --version
+          Get-PSDrive C | Select-Object Used,Free
+          [Environment]::OSVersion.VersionString
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.23.0
+
+      - name: Enable pnpm
+        shell: pwsh
+        run: |
+          corepack enable
+          corepack prepare --activate
+          pnpm --version
+
+      - name: Install dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile --reporter=append-only
+
+      - name: Typecheck before building
+        shell: pwsh
+        run: pnpm run typecheck
+
+      - name: Download the prepared runtime assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-runtime-assets
+          path: .local/windows-runtime-assets
+
+      - name: Prepare the Windows runtime from the prebuilt assets
+        shell: pwsh
+        env:
+          NOD_RUNTIME_ASSETS: ${{ github.workspace }}/.local/windows-runtime-assets
+        run: |
+          node desktop/scripts/prepare-windows-runtime.mjs --prebuilt-images
+          if ($LASTEXITCODE -ne 0) { throw "prepare-windows-runtime failed with $LASTEXITCODE" }
+
+      - name: Build the installer
+        shell: pwsh
+        env:
+          NOD_RUNTIME_ASSETS: ${{ github.workspace }}/.local/windows-runtime-assets
+        run: |
+          node desktop/scripts/build-windows.mjs
+          if ($LASTEXITCODE -ne 0) { throw "build-windows failed with $LASTEXITCODE" }
+
+      - name: List what the build produced
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path dist/windows) {
+            Get-ChildItem dist/windows -Recurse |
+              Select-Object FullName,Length |
+              Format-Table -AutoSize | Out-String -Width 400 | Write-Host
+          } else { Write-Host 'dist/windows was not created' }
+          if (Test-Path dist/windows-staging) {
+            Get-ChildItem dist/windows-staging -Depth 1 |
+              Select-Object FullName,Length |
+              Format-Table -AutoSize | Out-String -Width 400 | Write-Host
+          }
+
+      - name: Fail early if the installer is missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'dist/windows/nod-Setup-x64.exe')) {
+            throw 'dist/windows/nod-Setup-x64.exe is missing; see the listing above'
+          }
+          Get-Item 'dist/windows/nod-Setup-x64.exe' | Select-Object Name,Length
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist/windows -File |
+            Where-Object { $_.Extension -in '.exe', '.gz', '.zip', '.json' }
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content -Encoding ascii dist/windows/SHA256SUMS
+          Get-Content dist/windows/SHA256SUMS
+
+      - name: Upload the installer as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nod-v2-windows-installer
+          path: |
+            dist/windows/nod-Setup-x64.exe
+            dist/windows/nod-Runtime-win32-x64.tar.gz
+            dist/windows/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          $assets = @(
+            'dist/windows/nod-Setup-x64.exe',
+            'dist/windows/nod-Runtime-win32-x64.tar.gz',
+            'dist/windows/SHA256SUMS'
+          )
+          $notes = if (Test-Path 'docs/release-notes-v2.md') { 'docs/release-notes-v2.md' } else { $null }
+          gh release view $env:VERSION --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:VERSION exists; uploading assets with --clobber"
+            gh release upload $env:VERSION @assets --clobber --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with $LASTEXITCODE" }
+            if ($notes) { gh release edit $env:VERSION --notes-file $notes --repo $env:GITHUB_REPOSITORY }
+          } else {
+            $args = @('release', 'create', $env:VERSION, '--repo', $env:GITHUB_REPOSITORY, '--title', "Nod v2 for Windows ($env:VERSION)", '--prerelease')
+            if ($env:DRAFT -eq 'true') { $args += '--draft' }
+            if ($notes) { $args += @('--notes-file', $notes) } else { $args += @('--generate-notes') }
+            $args += $assets
+            & gh @args
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with $LASTEXITCODE" }
+          }
+          gh release view $env:VERSION --repo $env:GITHUB_REPOSITORY --json tagName,isDraft,assets
