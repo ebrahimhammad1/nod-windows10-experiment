@@ -31,7 +31,50 @@
   margin: 0;
 }
 .chat-page .message-user .message-row {
-  align-items: flex-end;
+  align-items: stretch;
+}
+.chat-page .message-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.chat-page .message-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+.chat-page .message-avatar .brand-glyph {
+  width: 16px;
+  height: 16px;
+}
+.chat-page .message-avatar-initials {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.chat-page .message-who {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted-foreground);
+}
+.chat-page .message-heading-time {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.chat-page .message-row > .message-bubble {
+  margin-inline-start: 38px;
+}
+.chat-page .message-user .message-row > .message-bubble {
+  width: calc(100% - 38px);
 }
 .chat-page .message-body {
   min-width: 0;
@@ -742,10 +785,14 @@ button.message-work:is(:hover, :focus-visible) {
   background: none;
 }
 .chat-page .message-user .message-content {
-  align-items: flex-end;
+  align-items: stretch;
+  max-width: min(82%, 80ch);
+  padding: 0;
+  border-radius: 0;
+  background: none;
 }
 .chat-page .message .message-body {
-  --message-background: var(--surface-subtle);
+  --message-background: transparent;
   flex: 0 1 auto;
   padding: 8px 16px;
   border-radius: 22px;
@@ -753,9 +800,22 @@ button.message-work:is(:hover, :focus-visible) {
   color: var(--foreground);
   overflow-x: auto;
 }
-.chat-page .message-user .message-body {
+.chat-page .message.message-assistant .message-bubble > .message-body {
+  padding: 3px 0;
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+.chat-page .message-assistant .message-bubble > .message-body strong,
+.chat-page .message-assistant .message-bubble > .message-body b {
+  color: var(--foreground);
+}
+.chat-page .message.message-user .message-bubble > .message-body {
   --message-background: var(--chat-sent);
-  padding: 8px 16px;
+  flex: 1 1 auto;
+  padding: 13px 17px;
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  border-start-end-radius: 6px;
   color: var(--chat-sent-foreground);
 }
 .chat-page .message-bubble {

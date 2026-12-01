@@ -11,6 +11,7 @@ import {
 import { TaskMark } from './task-mark';
 import { createPortal } from 'react-dom';
 import { Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from './icons';
+import { BrandMark } from './brand';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -729,6 +730,19 @@ export function MessageBubble({
         {work && <WorkLabel work={work} />}
         {run && <ScheduleRunTrack run={run} />}
         <div className="message-row" hidden={run?.outcome === 'failed'}>
+          <div className="message-heading">
+            <span className={`message-avatar message-avatar-${message.role}`} aria-hidden="true">
+              {message.role === 'user' ? (
+                <span className="message-avatar-initials">YO</span>
+              ) : (
+                <BrandMark small />
+              )}
+            </span>
+            <span className="message-who">{message.role === 'user' ? 'You' : 'Nod'}</span>
+            <time className="message-heading-time" dateTime={message.createdAt}>
+              {formatTime(message.createdAt, dateFormat)}
+            </time>
+          </div>
           <div className={`message-bubble${!streaming && shownReaction ? ' has-reaction' : ''}`}>
             <div
               className="message-body"

@@ -212,10 +212,14 @@ export function Sidebar({
           }}
         >
           <BrandMark />
-          <span>Nod</span>
+          <span className="brand-text">
+            <span className="brand-name">Nod</span>
+            <span className="brand-subtitle">Your agent</span>
+          </span>
         </a>
       </div>
       <nav className="main-nav" aria-label="Main navigation" id="sidebar-navigation">
+        <div className="side-label">Menu</div>
         <ul
           onKeyDown={(event) => {
             if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

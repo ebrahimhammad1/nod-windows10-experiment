@@ -410,7 +410,7 @@
   height: 12px;
   width: 52%;
   margin: 0 0 4px auto;
-  background: #ffd0de;
+  background: #f0d9c8;
 }
 .account-theme-scene b:nth-child(3) {
   width: 50%;
@@ -422,10 +422,10 @@
   border-radius: 8px;
 }
 .account-theme-scene.dark {
-  background: #242424;
+  background: #262624;
 }
 .account-theme-scene.dark > i {
-  background: #191919;
+  background: #1f1e1c;
 }
 .account-theme-scene.dark > i em:first-child {
   border-color: #ccc;
@@ -435,7 +435,7 @@
   background: #555;
 }
 .account-theme-scene.dark b:first-child {
-  background: #782844;
+  background: #6b4630;
 }
 .account-theme-scene.dark > span > em {
   border-color: #666;
