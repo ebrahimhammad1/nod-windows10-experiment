@@ -234,6 +234,7 @@ export function createAgentBrowserComputer(options: {
   dataRoot: string;
   executable?: string;
   browserExecutable?: string;
+  cdpUrl?: string;
   sandbox?: boolean;
   platform?: NodeJS.Platform;
   headless?: boolean;
@@ -550,8 +551,9 @@ export function createAgentBrowserComputer(options: {
     await writeFile(config, '{}', { mode: 0o600 });
     const initScript = resolve(runtimeRoot, 'browser-init.js');
     await writeFile(initScript, withoutPasskeys, { mode: 0o600 });
-    state.proxy ??= createBrowserProxy({ privateNetwork });
-    const proxyUrl = await state.proxy.url();
+    const attached = options.cdpUrl !== undefined;
+    if (!attached) state.proxy ??= createBrowserProxy({ privateNetwork });
+    const proxyUrl = attached ? undefined : await state.proxy!.url();
     const profile = profilePath(state);
     const lockHost = /^(.+)-\d+$/.exec(
       await readlink(resolve(profile, 'SingletonLock')).catch(() => ''),
@@ -570,25 +572,29 @@ export function createAgentBrowserComputer(options: {
           namespace,
           '--session',
           browserSessionId(state.id),
-          '--profile',
-          profile,
-          ...(state.browserExecutable ? ['--executable-path', state.browserExecutable] : []),
-          ...(headed ? ['--headed'] : []),
-          '--no-webmcp',
-          '--init-script',
-          initScript,
-          '--json',
-          '--proxy',
-          proxyUrl,
-          '--proxy-bypass',
-          '<-loopback>',
-          '--args',
-          '--disable-quic,--force-webrtc-ip-handling-policy=disable_non_proxied_udp,--disable-background-networking,--disable-crash-reporter,--disable-breakpad,--disable-gpu-rasterization,--enable-unsafe-swiftshader,--disable-blink-features=AutomationControlled,--disable-features=BackForwardCache' +
-            `,--disk-cache-dir=${cachePath(state)},--disk-cache-size=67108864` +
-            (locale ? `,--accept-lang=${locale}` : '') +
-            (sandbox ? '' : ',--no-sandbox') +
-            (headed && platform === 'darwin' ? ',--start-minimized' : '') +
-            (state.saved.restoreSession ? ',--restore-last-session' : ''),
+          ...(attached
+            ? ['--cdp', options.cdpUrl!, '--no-webmcp', '--init-script', initScript, '--json']
+            : [
+                '--profile',
+                profile,
+                ...(state.browserExecutable ? ['--executable-path', state.browserExecutable] : []),
+                ...(headed ? ['--headed'] : []),
+                '--no-webmcp',
+                '--init-script',
+                initScript,
+                '--json',
+                '--proxy',
+                proxyUrl!,
+                '--proxy-bypass',
+                '<-loopback>',
+                '--args',
+                '--disable-quic,--force-webrtc-ip-handling-policy=disable_non_proxied_udp,--disable-background-networking,--disable-crash-reporter,--disable-breakpad,--disable-gpu-rasterization,--enable-unsafe-swiftshader,--disable-blink-features=AutomationControlled,--disable-features=BackForwardCache' +
+                  `,--disk-cache-dir=${cachePath(state)},--disk-cache-size=67108864` +
+                  (locale ? `,--accept-lang=${locale}` : '') +
+                  (sandbox ? '' : ',--no-sandbox') +
+                  (headed && platform === 'darwin' ? ',--start-minimized' : '') +
+                  (state.saved.restoreSession ? ',--restore-last-session' : ''),
+              ]),
           '--download-path',
           resolve(runtimeRoot, 'downloads', state.id),
           '--idle-timeout',
