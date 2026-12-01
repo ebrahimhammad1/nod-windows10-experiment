@@ -102,4 +102,7 @@ class TelethonTransport(Transport):
             return None
 
     def close(self):
-        self._asyncio.run_coroutine_threadsafe(self._client.disconnect(), self._loop)
+        # bb760ea: disconnect() is a coroutine, so it has to be scheduled, not called.
+        async def _bye():
+            await self._client.disconnect()
+        self._asyncio.run_coroutine_threadsafe(_bye(), self._loop)

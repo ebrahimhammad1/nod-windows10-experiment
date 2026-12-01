@@ -24,9 +24,11 @@ When the link is set up, the chat composer shows a control that names who answer
 
 Set these before starting Nod. The link is off when `NOD_INSTINCT_LINK_COMMAND` is unset.
 
-- `NOD_INSTINCT_LINK_COMMAND`: the bridge program that talks to Telegram.
+- `NOD_INSTINCT_LINK_COMMAND`: the bridge program that talks to Telegram. The bridge ships in this repository as `instinct-bridge/`: run `python -m nodbridge login` once in that folder, then set the command to `python` with `NOD_INSTINCT_LINK_ARGS` `["-m","nodbridge"]`, run from that folder.
 - `NOD_INSTINCT_LINK_ARGS`: optional JSON array of its arguments.
 - `NOD_INSTINCT_LINK_ROOT`: the one absolute project folder Instinct may use.
+
+The bridge needs `NOD_TG_API_ID`, `NOD_TG_API_HASH` and optionally `NOD_TG_PEER` (default `@instinct_telegram_bot`) and `NOD_TG_SESSION`. It holds its own Telegram session, never asks for a code when Nod launches it, and answers with a failure instead of hanging when Telegram is unreachable or not logged in.
 
 Nod runs the program and exchanges one line per message with it on standard input and output. Line breaks inside a message are written as `\n`, and a backslash as `\\`.
 
@@ -58,9 +60,12 @@ When Instinct asks to edit or run, Nod shows the exact edit or command in a card
 
 The same decision is available through the local API with your owner access:
 
-- `GET /api/instinct-link` shows the mode and what is waiting.
+- `GET /api/instinct-link` shows the mode, what is waiting, whether the link is alive (`link.state` is `connected` or `unreachable`) and the last request that can be resent (`resend`).
 - `PUT /api/instinct-link/mode` with `{"mode":"instinct"}` or `{"mode":"nod"}`.
 - `POST /api/instinct-link/approvals/<code>` with `{"decision":"approve"}` or `{"decision":"deny"}`.
+- `POST /api/instinct-link/resend` with `{"id":"<request id>"}` re-sends a failed or timed-out request with the same id.
+
+When the link is unreachable, the chat says so above the composer instead of going quiet, and a failed request shows **Resend** next to the reason. The full wire protocol is on [Instinct link protocol](/connect/instinct-link-protocol/).
 
 ## What stays on the model
 
