@@ -234,6 +234,22 @@ This version exports model spans only. It does not export metrics, logs, browser
 | `WORKSPACE_CONTAINER` | The Docker container for the workspace. | `nod-workspace` |
 | `BROWSER_CONTAINER`   | The Docker container for the browser.   | `nod-browser`   |
 
+### Choosing the browser
+
+Nod's own browser container is the default. A source or desktop install on one computer can use a KasmVNC browser instead. Set the choice before the runtime starts; it applies to each task when the task first uses the browser and doesn't change while the task runs.
+
+| Variable              | What it does                                                            | Default                 |
+| --------------------- | ----------------------------------------------------------------------- | ----------------------- |
+| `NOD_BROWSER_BACKEND` | `nod` or `kasmvnc`.                                                     | `nod`                   |
+| `KASMVNC_CDP_URL`     | The browser's debugging address. It must be `127.0.0.1` or `localhost`. | `http://127.0.0.1:9222` |
+| `KASMVNC_VIEW_URL`    | Where you watch and take over the browser. It must be local too.        | `http://localhost:6901` |
+
+The KasmVNC browser is a Chrome that you start yourself, for example inside a WSL distribution, with remote debugging on port 9222 and the KasmVNC viewer on port 6901. Nod attaches to it and sends browser steps through the debugging address. Sign in to the viewer with the password you set for KasmVNC. Nod never sees that password and doesn't store it.
+
+Nod uses its own browser instead, and logs the reason, when the setting is unknown, an address isn't local or has credentials in it, or the KasmVNC browser isn't running when a task first needs it. Start the browser and begin a new task to use it.
+
+The KasmVNC browser keeps its own profile and network. Nod's public-address guard and saved profiles apply to Nod's own browser only.
+
 The self-hosting stack sets these names to `nod-workspace-<project>` and `nod-browser-<project>`, using `COMPOSE_PROJECT_NAME` for `<project>`. It gives the server a restricted Docker connection; the workspace and browser receive no Docker socket or provider keys.
 
 ## Local speech

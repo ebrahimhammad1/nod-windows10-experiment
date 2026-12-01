@@ -79,6 +79,12 @@ import { createWhatsAppLinkedTransport } from '../providers/chat-sdk/whatsapp.ts
 import { combineMessagingTransports } from '../providers/chat-sdk/combined.ts';
 import { createChatSdkSetupVerifier } from '../providers/chat-sdk/settings.ts';
 import { createContainerBrowserComputer } from '../providers/container-browser/index.ts';
+import { createAgentBrowserComputer } from '../providers/agent-browser/index.ts';
+import {
+  createSelectableBrowserComputer,
+  probeKasmvncBrowser,
+  resolveBrowserBackend,
+} from '../providers/kasmvnc-browser/index.ts';
 import {
   createOnePassword,
   desktopOnePassword,
@@ -490,6 +496,31 @@ export function createDefaultAdapters(
         return { provider: 'openrouter', key: routerKey, model: 'openai/gpt-6-luna-decisions' };
     },
   });
+  const selectBrowserComputer = () => {
+    const nodBrowser = createContainerBrowserComputer({
+      dataRoot,
+      container: env.BROWSER_CONTAINER,
+    });
+    const choice = resolveBrowserBackend(env);
+    if (choice.backend === 'nod') {
+      if (choice.fallbackReason)
+        console.warn(
+          JSON.stringify({ event: 'browser_backend_fallback', reason: choice.fallbackReason }),
+        );
+      return nodBrowser;
+    }
+    return createSelectableBrowserComputer({
+      nod: nodBrowser,
+      kasmvnc: createAgentBrowserComputer({
+        dataRoot: join(dataRoot, 'kasmvnc-browser'),
+        cdpUrl: choice.cdpUrl,
+        headless: false,
+      }),
+      probe: () => probeKasmvncBrowser(choice.cdpUrl),
+      onFallback: (reason) =>
+        console.warn(JSON.stringify({ event: 'browser_backend_fallback', reason })),
+    });
+  };
   const integrationBrowser = createIntegrationBrowser(
     desktopMode ? undefined : { origin: publicOrigin },
   );
@@ -518,7 +549,7 @@ export function createDefaultAdapters(
       configRoot: join(dataRoot, 'pi'),
       traces,
     }),
-    computer: createContainerBrowserComputer({ dataRoot, container: env.BROWSER_CONTAINER }),
+    computer: selectBrowserComputer(),
     passwordManager: createOnePassword({
       open: desktopMode ? desktopOnePassword() : forkedOnePassword(env.NOD_APP_VERSION || 'source'),
     }),
