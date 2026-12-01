@@ -44,9 +44,9 @@ if ($c) { Report PASS 'port 9222' 'listening' } else { Report WARN 'port 9222' '
 if ($env:DATABASE_URL) { Report PASS 'DATABASE_URL' 'set' } else { Report WARN 'DATABASE_URL' 'not set (server tests and sessions tests need Postgres)' }
 # 13 Repo tests
 if ($Tests) {
-  pnpm exec tsx --test tests/instinct-link.test.ts tests/vault.test.ts
-  if ($LASTEXITCODE -eq 0) { Report PASS 'tests: instinct-link + vault' 'ok' } else { Report FAIL 'tests: instinct-link + vault' 'see output' }
-  if (Test-Path 'C:\nod-bridge') { Push-Location 'C:\nod-bridge'; python -m unittest discover -s tests; if ($LASTEXITCODE -eq 0) { Report PASS 'tests: Telegram bridge' 'ok' } else { Report FAIL 'tests: Telegram bridge' 'see output' }; Pop-Location }
+  pnpm exec tsx --test tests/instinct-link.test.ts tests/instinct-link-status.test.ts tests/sessions.test.ts tests/vault.test.ts
+  if ($LASTEXITCODE -eq 0) { Report PASS 'tests: instinct-link + sessions + vault' 'ok' } else { Report FAIL 'tests: instinct-link + sessions + vault' 'see output' }
+  if (Test-Path 'instinct-bridge') { Push-Location 'instinct-bridge'; python -m unittest discover -s tests; if ($LASTEXITCODE -eq 0) { Report PASS 'tests: Telegram bridge' 'ok' } else { Report FAIL 'tests: Telegram bridge' 'see output' }; Pop-Location } else { Report WARN 'tests: Telegram bridge' 'instinct-bridge folder not found' }
 } else { Report WARN 'repo tests' 'skipped, add -Tests to run' }
 Write-Host ''
 Write-Host ("Result: {0} failed, {1} warnings" -f $script:fail, $script:warn)
