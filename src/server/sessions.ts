@@ -3,12 +3,7 @@ import { dirname, join } from 'node:path';
 import { pool, cancellationTransaction } from './db.ts';
 import { dataRoot, ownerId } from './config.ts';
 import { refresh } from './events.ts';
-import {
-  abortTurns,
-  activeThread,
-  cancelTurns,
-  lockThread,
-} from './thread.ts';
+import { abortTurns, activeThread, cancelTurns, lockThread } from './thread.ts';
 import { snapshotAnalytics, type CaptureAnalytics } from './analytics.ts';
 import type { ChatSessionSummary } from '../shared/contracts.ts';
 
@@ -63,7 +58,10 @@ export interface SessionsDeps {
   abortTurns(ids: unknown[]): void;
   capture(analytics?: CaptureAnalytics): CaptureAnalytics;
   refresh(): void;
-  names: { read(): Promise<Record<string, string>>; write(names: Record<string, string>): Promise<void> };
+  names: {
+    read(): Promise<Record<string, string>>;
+    write(names: Record<string, string>): Promise<void>;
+  };
   owner: string;
 }
 
@@ -222,15 +220,15 @@ export function createSessions(deps: SessionsDeps) {
 const production = createSessions({
   transact: (operation) => cancellationTransaction(operation, pool),
   query: (text, params) => pool.query(text, params),
-  lockThread,
-  activeThread,
+  lockThread: (client) => lockThread(client as any),
+  activeThread: (client) => activeThread(client as any),
   cancelTurns: (client, threadId, options, analytics) =>
     cancelTurns(client as any, threadId, options, analytics) as Promise<{
       ids: unknown[];
       browsers: string[];
     }>,
   abortTurns: (ids) => abortTurns(ids as string[]),
-  capture: (analytics) => snapshotAnalytics(analytics),
+  capture: (analytics) => snapshotAnalytics(analytics) as CaptureAnalytics,
   refresh,
   names: createNamesStore(namesPath()),
   owner: ownerId,

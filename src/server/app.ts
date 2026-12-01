@@ -561,7 +561,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     }, threadId);
   });
   app.get('/api/sessions', async () => ({ sessions: await listSessions() }));
-  app.post('/api/sessions/:id/switch', async (request) => {
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/switch', async (request) => {
     const capture = snapshotAnalytics(dependencies.analytics);
     const { browsers, ...switched } = await switchSession(
       z.uuid().parse(request.params.id),
@@ -571,11 +571,14 @@ export async function createApp(dependencies: AppDependencies = {}) {
       void dependencies.computer?.discard(id).catch(() => {});
     return switched;
   });
-  app.post('/api/sessions/:id/rename', async (request) => {
-    const { name } = z.object({ name: z.string().max(200) }).strict().parse(request.body);
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/rename', async (request) => {
+    const { name } = z
+      .object({ name: z.string().max(200) })
+      .strict()
+      .parse(request.body);
     return renameSession(z.uuid().parse(request.params.id), name);
   });
-  app.delete('/api/sessions/:id', async (request) => {
+  app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (request) => {
     const capture = snapshotAnalytics(dependencies.analytics);
     const { browsers, ...deleted } = await deleteSession(
       z.uuid().parse(request.params.id),

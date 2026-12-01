@@ -37,18 +37,14 @@ function fakeHarness(options?: {
   const names = { ...(options?.names ?? {}) };
   const writes: Record<string, string>[] = [];
 
-  const answer = (text: string, params?: unknown[]) => {
+  const answer = async (text: string, params?: unknown[]) => {
     recorded.push({ text, params });
-    if (text.startsWith('SELECT th.id, th.created_at'))
-      return { rows: options?.listRows ?? [] };
+    if (text.startsWith('SELECT th.id, th.created_at')) return { rows: options?.listRows ?? [] };
     if (text === 'SELECT id FROM threads WHERE id=$1 AND owner_id=$2') {
       const id = params?.[0] as string;
       return { rows: threads[id] ? [{ id }] : [] };
     }
-    if (
-      text ===
-      'SELECT id FROM threads WHERE id=$1 AND owner_id=$2 AND archived_at IS NOT NULL'
-    ) {
+    if (text === 'SELECT id FROM threads WHERE id=$1 AND owner_id=$2 AND archived_at IS NOT NULL') {
       const id = params?.[0] as string;
       return { rows: threads[id] && threads[id].archived_at !== null ? [{ id }] : [] };
     }
@@ -84,7 +80,7 @@ function fakeHarness(options?: {
     abortTurns: (ids) => {
       calls.abortTurns.push(ids);
     },
-    capture: ((() => ({})) as unknown) as SessionsDeps['capture'],
+    capture: (() => ({})) as unknown as SessionsDeps['capture'],
     refresh: () => {
       calls.refresh++;
     },
@@ -193,10 +189,7 @@ test('switchSession to the already-active chat is a no-op', async () => {
   const result = await createSessions(deps).switchSession(CURRENT);
   assert.equal(result.threadId, CURRENT);
   assert.deepEqual(calls.cancelTurns, []);
-  assert.equal(
-    texts(recorded).filter((text) => text.startsWith('UPDATE')).length,
-    0,
-  );
+  assert.equal(texts(recorded).filter((text) => text.startsWith('UPDATE')).length, 0);
   assert.equal(calls.refresh, 1);
 });
 
@@ -254,10 +247,13 @@ test('deleteSession of the active chat replaces it first, then deletes', async (
 
 test('deleteSession refuses an inconsistent active target and reports missing chats', async () => {
   const { deps } = fakeHarness();
-  await assert.rejects(createSessions(deps).deleteSession('99999999-9999-4999-8999-999999999999'), (error: any) => {
-    assert.equal(error.statusCode, 404);
-    return true;
-  });
+  await assert.rejects(
+    createSessions(deps).deleteSession('99999999-9999-4999-8999-999999999999'),
+    (error: any) => {
+      assert.equal(error.statusCode, 404);
+      return true;
+    },
+  );
   // a second non-current active row would mean corrupted state; it must not be deleted
   const { deps: deps2 } = fakeHarness({
     existingThreads: {
@@ -287,10 +283,13 @@ test('renameSession trims, stores and clears custom names', async () => {
   const cleared = await sessions.renameSession(OTHER, '   ');
   assert.equal(cleared.name, '');
   assert.deepEqual(names, {});
-  await assert.rejects(sessions.renameSession('99999999-9999-4999-8999-999999999999', 'x'), (error: any) => {
-    assert.equal(error.statusCode, 404);
-    return true;
-  });
+  await assert.rejects(
+    sessions.renameSession('99999999-9999-4999-8999-999999999999', 'x'),
+    (error: any) => {
+      assert.equal(error.statusCode, 404);
+      return true;
+    },
+  );
 });
 
 test('names store writes atomically and tolerates missing or corrupt files', async () => {

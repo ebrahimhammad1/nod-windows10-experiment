@@ -527,7 +527,7 @@ export function createAgentBrowserComputer(options: {
   async function command(
     state: BrowserState,
     request: Record<string, unknown>,
-    options: { signal?: AbortSignal; maxBytes?: number; timeoutMs?: number } = {},
+    options: { signal?: AbortSignal; maxBytes?: number; timeoutMs?: number; cdpUrl?: string } = {},
   ): Promise<Record<string, unknown>> {
     options.signal?.throwIfAborted();
     const action = String(request.action);
