@@ -34,7 +34,15 @@ for (const image of images.images)
     (await assetHash(join(assets, image.file))) !== image.sha256
   )
     throw new Error('A Windows workload image failed its integrity check.');
+// The images were built on another machine, so the local daemon may not have them yet:
+// load each archive before asking docker about it. Loading an image that is already
+// present is a no-op, so this path stays correct when the images were just built too.
 for (const image of images.images) {
+  const present = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', image.id])
+    .then((output) => output.trim() === image.id)
+    .catch(() => false);
+  if (!present)
+    await run('docker', ['load', '--input', join(assets, image.file)], { stdio: 'inherit' });
   image.size = Number(
     await run('docker', ['image', 'inspect', '--format', '{{.Size}}', image.id], {
       output: 'stdout',
