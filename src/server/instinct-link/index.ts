@@ -1,0 +1,129 @@
+import { randomBytes } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import type { Approver, InstinctTransport } from '../../ports/instinct-link.ts';
+import type { RuntimeContext, RuntimeResult } from '../../ports/agent.ts';
+import { createInstinctLink, type InstinctLink } from './link.ts';
+import { createProjectFiles } from './project-files.ts';
+
+const approvalMillis = 10 * 60_000;
+
+export interface PendingApproval {
+  code: string;
+  kind: 'edit' | 'run';
+  summary: string;
+}
+
+export function createApprovals(options: { millis?: number } = {}) {
+  const waiting = new Map<
+    string,
+    PendingApproval & {
+      settle: (allow: boolean) => void;
+      notify?: (text: string) => Promise<unknown>;
+    }
+  >();
+  let notify: ((text: string) => Promise<unknown>) | undefined;
+
+  const approve: Approver = (request, signal) =>
+    new Promise<boolean>((resolve) => {
+      const code = randomBytes(3).toString('hex');
+      const settle = (allow: boolean) => {
+        if (!waiting.delete(code)) return;
+        clearTimeout(timer);
+        resolve(allow);
+      };
+      const timer = setTimeout(() => settle(false), options.millis ?? approvalMillis);
+      signal.addEventListener('abort', () => settle(false), { once: true });
+      waiting.set(code, { code, ...request, settle });
+      const label = request.kind === 'edit' ? 'edit a file' : 'run a command';
+      void notify?.(
+        `Instinct asks to ${label}. Nothing happens unless you approve.\n\n${request.summary}\n\nApproval code: ${code}`,
+      )?.catch(() => settle(false));
+      if (!notify) settle(false);
+    });
+
+  return {
+    approve,
+    setNotify(next: ((text: string) => Promise<unknown>) | undefined) {
+      notify = next;
+    },
+    pending: (): PendingApproval[] =>
+      [...waiting.values()].map(({ code, kind, summary }) => ({ code, kind, summary })),
+    decide(code: string, allow: boolean) {
+      const entry = waiting.get(code);
+      if (!entry) return false;
+      entry.settle(allow);
+      return true;
+    },
+  };
+}
+
+export type Approvals = ReturnType<typeof createApprovals>;
+
+export function routesToInstinct(context: RuntimeContext) {
+  return Boolean(
+    context.channel === 'web' &&
+    context.currentMessageId &&
+    !context.background &&
+    !context.automatic &&
+    !context.resumed &&
+    !context.taskContext &&
+    !context.proactivity &&
+    context.prompt.trim(),
+  );
+}
+
+export function createInstinctRoute(options: { link: InstinctLink; approvals: Approvals }) {
+  async function runTurn(
+    context: RuntimeContext,
+    fallback: (context: RuntimeContext) => Promise<RuntimeResult>,
+  ): Promise<RuntimeResult> {
+    if (!routesToInstinct(context)) return fallback(context);
+    options.approvals.setNotify((text) => context.reply(text));
+    try {
+      const answer = await options.link.ask(context.prompt, context.signal);
+      await context.reply(answer.trim() || 'Instinct answered with an empty message.');
+      return { status: 'succeeded' };
+    } finally {
+      options.approvals.setNotify(undefined);
+    }
+  }
+
+  function registerRoutes(app: FastifyInstance) {
+    app.get('/api/instinct-link/approvals', async () => ({
+      approvals: options.approvals.pending(),
+    }));
+    app.post('/api/instinct-link/approvals/:code', async (request, reply) => {
+      const { code } = request.params as { code: string };
+      const decision = (request.body as { decision?: unknown } | null)?.decision;
+      if (decision !== 'approve' && decision !== 'deny')
+        return reply.code(400).send({ error: 'Send decision as "approve" or "deny".' });
+      if (!options.approvals.decide(code, decision === 'approve'))
+        return reply.code(404).send({ error: 'No pending approval has this code.' });
+      return { ok: true };
+    });
+  }
+
+  return { runTurn, registerRoutes };
+}
+
+export async function createInstinctRouteFromEnvironment(
+  env: NodeJS.ProcessEnv,
+  makeTransport: (command: string, args: string[]) => InstinctTransport,
+) {
+  const command = env.NOD_INSTINCT_LINK_COMMAND;
+  const root = env.NOD_INSTINCT_LINK_ROOT;
+  if (!command) return undefined;
+  if (!root)
+    throw new Error('NOD_INSTINCT_LINK_ROOT must name the project folder Instinct may use.');
+  let args: string[] = [];
+  if (env.NOD_INSTINCT_LINK_ARGS) {
+    const parsed: unknown = JSON.parse(env.NOD_INSTINCT_LINK_ARGS);
+    if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string'))
+      throw new Error('NOD_INSTINCT_LINK_ARGS must be a JSON array of strings.');
+    args = parsed;
+  }
+  const approvals = createApprovals();
+  const files = await createProjectFiles({ root, approve: approvals.approve });
+  const link = createInstinctLink({ transport: makeTransport(command, args), files });
+  return createInstinctRoute({ link, approvals });
+}

@@ -102,6 +102,8 @@ import { createDiscoveredOAuth } from '../providers/discovered/oauth.ts';
 import { createDiscoveredConnections } from './discovered-connections.ts';
 import { bundledApps } from './app-catalog.ts';
 import { createLocalFiles, isLocalFilesAction } from './local-files.ts';
+import { createStdioTransport } from '../providers/instinct-link/stdio.ts';
+import { createInstinctRouteFromEnvironment } from './instinct-link/index.ts';
 import { createComputerUse, isComputerAction } from './computer-use.ts';
 import { createAppGrantVault } from './vault-app-grants.ts';
 import { createDockerWorkspace } from '../providers/docker/index.ts';
@@ -1370,6 +1372,9 @@ async function initializeApplication(
   const previews = adapters.linkPreviews;
   const icon = previews ? cachedIcons((origin) => previews.icon(origin)) : undefined;
   const computerUse = createComputerUse(pool, ownerId, { desktop: adapters.desktop });
+  const instinctRoute = await createInstinctRouteFromEnvironment(process.env, (command, args) =>
+    createStdioTransport({ command, args }),
+  );
   const localFiles = createLocalFiles(pool, ownerId, {
     dataRoot,
     home: adapters.localFilesHome,
@@ -2561,10 +2566,17 @@ async function initializeApplication(
         const run = () =>
           ledger.withTurn(
             context.turnId,
-            () =>
-              runtime
-                .runTurn({ ...context, runtimeHost: desktopMode ? 'desktop' : 'server' })
-                .finally(() => proactivity.release(context.turnId)),
+            () => {
+              const modelTurn = (input: typeof context) =>
+                runtime
+                  .runTurn({ ...input, runtimeHost: desktopMode ? 'desktop' : 'server' })
+                  .finally(() => proactivity.release(input.turnId));
+              return instinctRoute
+                ? instinctRoute
+                    .runTurn(context, modelTurn)
+                    .finally(() => proactivity.release(context.turnId))
+                : modelTurn(context);
+            },
             Boolean(context.spendingLimitReached),
             Boolean(context.automatic),
           );
@@ -3455,6 +3467,7 @@ async function initializeApplication(
   adapters.integrationBrowser?.registerRoutes(app);
   integrations.registerRoutes(app);
   localFiles.registerRoutes(app);
+  instinctRoute?.registerRoutes(app);
   computerUse.registerRoutes(app);
   personal.registerRoutes(app);
   scheduleIdeas.registerRoutes(app);

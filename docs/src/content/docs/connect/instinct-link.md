@@ -1,0 +1,61 @@
+---
+title: Instinct link
+description: Send your chat messages to your Instinct through a local bridge, let it read, edit and run things in one project folder with your approval, and see which route owns what.
+sidebar:
+  order: 6
+---
+
+The Instinct link sends your chat messages to your Instinct instead of to a model in Nod. Instinct's reply appears in the chat as Nod's answer. No second model runs for these messages.
+
+## Two routes, two jobs
+
+| Route | Owns | Used by |
+| ----- | ---- | ------- |
+| Instinct link (this page) | Talking to Instinct, and Instinct's requests to read, edit or run in the project folder | Plain chat messages you type in Nod's web chat while the link is on |
+| MCP server (`instinct-link-bridge`) | Read-only lookups: memory search, task list, Gmail search | Nod's own model, when the link is off or for background work |
+
+The MCP server must not offer an "ask Instinct" tool while the link is on. Asking Instinct goes only through the link, so there is one path for a conversation.
+
+## Turn it on
+
+Set these before starting Nod. The link is off when `NOD_INSTINCT_LINK_COMMAND` is unset.
+
+- `NOD_INSTINCT_LINK_COMMAND`: the bridge program that talks to Telegram.
+- `NOD_INSTINCT_LINK_ARGS`: optional JSON array of its arguments.
+- `NOD_INSTINCT_LINK_ROOT`: the one absolute project folder Instinct may use.
+
+Nod runs the program and exchanges one line per message with it on standard input and output. Line breaks inside a message are written as `\n`, and a backslash as `\\`.
+
+## Messages
+
+Every request has an eight-character id.
+
+- `NOD#<id> ASK <text>`: Nod sends your message.
+- `NOD#<id> TEXT <text>`: Instinct's final answer for that id.
+- `NOD#<id> READ <path>`, `EDIT {"path","edits":[{"oldText","newText"}]}`, `RUN <command>`: Instinct asks for a file action.
+- `NOD#<id> RESULT <text>` or `NOD#<id> DENIED <reason>`: Nod's reply to a file request.
+
+Nod ignores any line with an unknown id. File requests count only while your message with that id is waiting for an answer. Replies are cut to fit one Telegram message.
+
+## Files and commands
+
+- Read lists a folder or reads up to 256 KB of text.
+- Edit replaces exact text that appears once, in a file up to 1 MB. It needs your approval, and nothing is written if the file changed while you decided.
+- Run executes one command with the project folder as its working directory, for up to 60 seconds, with a small environment and capped output. It needs your approval for that exact command.
+
+Paths outside the folder, hidden files and folders, files that usually hold secrets, symbolic links anywhere along the path, and paths that resolve outside the folder are refused.
+
+A command you approve is not confined to the folder: it can reach whatever your account can. Read the command before you approve it.
+
+## Approvals
+
+When Instinct asks to edit or run, Nod posts the exact edit or command in the chat with a code. Nothing happens until you decide. A request with no decision in 10 minutes, or one made when you stop the turn, is denied.
+
+Decide through the local API with your owner access:
+
+- `GET /api/instinct-link/approvals` lists what is waiting.
+- `POST /api/instinct-link/approvals/<code>` with `{"decision":"approve"}` or `{"decision":"deny"}`.
+
+## What stays on the model
+
+Scheduled runs, background work, tasks and messages from other channels still use Nod's model.
