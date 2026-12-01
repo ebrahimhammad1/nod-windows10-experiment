@@ -1372,8 +1372,10 @@ async function initializeApplication(
   const previews = adapters.linkPreviews;
   const icon = previews ? cachedIcons((origin) => previews.icon(origin)) : undefined;
   const computerUse = createComputerUse(pool, ownerId, { desktop: adapters.desktop });
-  const instinctRoute = await createInstinctRouteFromEnvironment(process.env, (command, args) =>
-    createStdioTransport({ command, args }),
+  const instinctRoute = await createInstinctRouteFromEnvironment(
+    process.env,
+    (command, args) => createStdioTransport({ command, args }),
+    join(dataRoot, 'instinct-link.json'),
   );
   const localFiles = createLocalFiles(pool, ownerId, {
     dataRoot,
@@ -3467,7 +3469,9 @@ async function initializeApplication(
   adapters.integrationBrowser?.registerRoutes(app);
   integrations.registerRoutes(app);
   localFiles.registerRoutes(app);
-  instinctRoute?.registerRoutes(app);
+  if (instinctRoute) instinctRoute.registerRoutes(app);
+  else
+    app.get('/api/instinct-link', async () => ({ available: false, mode: 'nod', approvals: [] }));
   computerUse.registerRoutes(app);
   personal.registerRoutes(app);
   scheduleIdeas.registerRoutes(app);

@@ -16,7 +16,11 @@ The Instinct link sends your chat messages to your Instinct instead of to a mode
 
 The MCP server must not offer an "ask Instinct" tool while the link is on. Asking Instinct goes only through the link, so there is one path for a conversation.
 
-## Turn it on
+## Choose who answers
+
+When the link is set up, the chat composer shows a control that names who answers: **Instinct** or **Nod model**. Pick one to switch at any time. The choice applies to the whole chat and is kept in `instinct-link.json` in Nod's data folder. While Instinct answers, a notice above the composer says so and names the project folder. Switching to Nod model denies any approval that is still waiting.
+
+## Set it up
 
 Set these before starting Nod. The link is off when `NOD_INSTINCT_LINK_COMMAND` is unset.
 
@@ -34,8 +38,9 @@ Every request has an eight-character id.
 - `NOD#<id> TEXT <text>`: Instinct's final answer for that id.
 - `NOD#<id> READ <path>`, `EDIT {"path","edits":[{"oldText","newText"}]}`, `RUN <command>`: Instinct asks for a file action.
 - `NOD#<id> RESULT <text>` or `NOD#<id> DENIED <reason>`: Nod's reply to a file request.
+- `NOD#<id> MORE <part>`: a piece of a longer message that continues in the next frame with the same id.
 
-Nod ignores any line with an unknown id. File requests count only while your message with that id is waiting for an answer. Replies are cut to fit one Telegram message.
+Nod ignores any line with an unknown id. File requests count only while your message with that id is waiting for an answer. A message longer than one Telegram message is sent as `NOD#<id> MORE <part>` frames followed by the normal final frame. The receiver joins the parts in order. Read results are cut at 64 KB and messages at 1 MB. Telegram may slow down very long messages.
 
 ## Files and commands
 
@@ -49,11 +54,12 @@ A command you approve is not confined to the folder: it can reach whatever your 
 
 ## Approvals
 
-When Instinct asks to edit or run, Nod posts the exact edit or command in the chat with a code. Nothing happens until you decide. A request with no decision in 10 minutes, or one made when you stop the turn, is denied.
+When Instinct asks to edit or run, Nod shows the exact edit or command in a card above the composer with **Approve** and **Deny** buttons. Nothing happens until you press one. A request with no decision in 10 minutes, or one made when you stop the turn or switch to Nod model, is denied.
 
-Decide through the local API with your owner access:
+The same decision is available through the local API with your owner access:
 
-- `GET /api/instinct-link/approvals` lists what is waiting.
+- `GET /api/instinct-link` shows the mode and what is waiting.
+- `PUT /api/instinct-link/mode` with `{"mode":"instinct"}` or `{"mode":"nod"}`.
 - `POST /api/instinct-link/approvals/<code>` with `{"decision":"approve"}` or `{"decision":"deny"}`.
 
 ## What stays on the model

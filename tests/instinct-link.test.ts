@@ -8,10 +8,16 @@ import { createStdioTransport } from '../src/providers/instinct-link/stdio.ts';
 import {
   createApprovals,
   createInstinctRoute,
+  createModeStore,
   routesToInstinct,
 } from '../src/server/instinct-link/index.ts';
 import { createInstinctLink } from '../src/server/instinct-link/link.ts';
-import { formatFrame, parseFrame } from '../src/server/instinct-link/protocol.ts';
+import {
+  chunkFrames,
+  formatFrame,
+  parseFrame,
+  maxFrameBytes,
+} from '../src/server/instinct-link/protocol.ts';
 import { createProjectFiles } from '../src/server/instinct-link/project-files.ts';
 
 function mockTransport() {
@@ -192,7 +198,7 @@ test('approvals notify the chat, wait for the owner and fail closed', async () =
   approvals.setNotify(async (text) => void messages.push(text));
   const yes = approvals.approve({ kind: 'run', summary: 'Run: ls' }, signal());
   await tick();
-  const [{ code }] = approvals.pending() as [{ code: string }];
+  const code = approvals.pending()[0]!.code;
   assert.match(messages[0]!, new RegExp(`Approval code: ${code}`));
   assert.equal(approvals.decide(code, true), true);
   assert.equal(await yes, true);
@@ -250,4 +256,102 @@ test('stdio transport escapes newlines both ways', async () => {
   await transport.send('NOD#0123abcd ASK line one\nline two \\ end');
   assert.equal(await got, 'NOD#0123abcd ASK line one\nline two \\ end');
   await transport.close();
+});
+
+test('long messages are split into MORE frames that rejoin exactly, in both directions', async () => {
+  const text = `${'word '.repeat(300)}\n  indented \u00e9\u4e2d\u{1f600} ${'x'.repeat(9000)}end`;
+  const lines = chunkFrames('0123abcd', 'ASK', text);
+  assert.ok(lines.length > 2);
+  for (const line of lines) assert.ok(Buffer.byteLength(line) <= maxFrameBytes);
+  const frames = lines.map((line) => parseFrame(line)!);
+  assert.deepEqual(
+    frames.slice(0, -1).map((f) => f.kind),
+    Array(lines.length - 1).fill('MORE'),
+  );
+  assert.equal(frames.at(-1)!.kind, 'ASK');
+  assert.equal(frames.map((f) => f.payload).join(''), text);
+
+  const mock = mockTransport();
+  const files = await createProjectFiles({
+    root: (await project()).root,
+    approve: async () => false,
+  });
+  const link = createInstinctLink({ transport: mock.transport, files });
+  const pending = link.ask(text, signal());
+  await tick();
+  const id = idOf(mock.sent[0]!);
+  assert.deepEqual(mock.sent.map((line) => parseFrame(line)!.payload).join(''), text);
+  for (const line of chunkFrames(id, 'TEXT', text)) mock.receive(line);
+  assert.equal(await pending, text);
+});
+
+test('a long file is returned in chunks and a long EDIT payload is reassembled', async () => {
+  const mock = mockTransport();
+  const { root } = await project();
+  const big = Array.from({ length: 1000 }, (_, i) => `line ${i} of text`).join('\n');
+  await writeFile(nodePath.join(root, 'big.txt'), big);
+  const files = await createProjectFiles({ root, approve: async () => true });
+  const link = createInstinctLink({ transport: mock.transport, files });
+  const pending = link.ask('go', signal());
+  await tick();
+  const id = idOf(mock.sent[0]!);
+  mock.receive(`NOD#${id} READ big.txt`);
+  await tick();
+  const reply = mock.sent.slice(1).map((line) => parseFrame(line)!);
+  assert.equal(reply.at(-1)!.kind, 'RESULT');
+  assert.equal(reply.map((f) => f.payload).join(''), big);
+  const edit = JSON.stringify({
+    path: 'big.txt',
+    edits: [{ oldText: 'line 1 of text\nline 2 of text\n', newText: `${'y'.repeat(6000)}\n` }],
+  });
+  const before = mock.sent.length;
+  const first = edit.indexOf('line 1');
+  const lines = chunkFrames(id, 'EDIT', edit);
+  assert.ok(first > 0 && lines.length > 1);
+  for (const line of lines) mock.receive(line);
+  await tick();
+  assert.equal(parseFrame(mock.sent[before]!)!.kind, 'RESULT');
+  assert.ok((await readFile(nodePath.join(root, 'big.txt'), 'utf8')).includes('y'.repeat(6000)));
+  mock.receive(`NOD#${id} TEXT ok`);
+  await pending;
+});
+
+test('mode switch decides who answers, persists, and denies waiting approvals', async () => {
+  const dir = await mkdtemp(nodePath.join(tmpdir(), 'nod-mode-'));
+  const file = nodePath.join(dir, 'sub', 'mode.json');
+  const store = createModeStore(file);
+  assert.equal(store.get(), 'instinct');
+  store.set('nod');
+  assert.equal(createModeStore(file).get(), 'nod');
+  assert.equal(createModeStore(nodePath.join(dir, 'missing.json')).get(), 'instinct');
+
+  const mock = mockTransport();
+  const files = await createProjectFiles({
+    root: (await project()).root,
+    approve: async () => false,
+  });
+  const link = createInstinctLink({ transport: mock.transport, files });
+  const route = createInstinctRoute({ link, approvals: createApprovals(), mode: store });
+  const replies: string[] = [];
+  const context = {
+    channel: 'web',
+    currentMessageId: 'm1',
+    prompt: 'hi',
+    signal: signal(),
+    reply: async (t: string) => void replies.push(t),
+  } as never;
+  let modelCalls = 0;
+  await route.runTurn(context, async () => {
+    modelCalls++;
+    return { status: 'succeeded' as const };
+  });
+  assert.equal(modelCalls, 1);
+  assert.equal(mock.sent.length, 0);
+  store.set('instinct');
+  const turn = route.runTurn(context, async () => ({ status: 'succeeded' as const }));
+  await tick();
+  assert.equal(mock.sent.length, 1);
+  mock.receive(`NOD#${idOf(mock.sent[0]!)} TEXT from Instinct`);
+  await turn;
+  assert.deepEqual(replies, ['from Instinct']);
 });

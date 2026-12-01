@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { InstinctTransport } from '../../ports/instinct-link.ts';
-import { formatFrame, maxFrameBytes, parseFrame, type Frame } from './protocol.ts';
+import { chunkFrames, maxMessageBytes, parseFrame, type Frame } from './protocol.ts';
 import { ApprovalDenied, ProjectFileError, type ProjectFiles } from './project-files.ts';
 
 const defaultAnswerMillis = 5 * 60_000;
-const resultBytes = maxFrameBytes - 200;
+const resultBytes = 64 * 1024;
 
 function fit(text: string) {
   if (Buffer.byteLength(text) <= resultBytes) return text;
@@ -27,6 +27,14 @@ export function createInstinctLink(options: {
   newId?: () => string;
 }): InstinctLink {
   const pending = new Map<string, { answer: (text: string) => void; signal: AbortSignal }>();
+  const more = new Map<string, string[]>();
+  const sendFrames = async (
+    id: string,
+    kind: Parameters<typeof chunkFrames>[1],
+    payload: string,
+  ) => {
+    for (const line of chunkFrames(id, kind, payload)) await options.transport.send(line);
+  };
   const newId = options.newId ?? (() => randomBytes(4).toString('hex'));
 
   async function respond(frame: Frame, signal: AbortSignal) {
@@ -45,7 +53,7 @@ export function createInstinctLink(options: {
         });
         text = await options.files.edit(input.path, edits, signal);
       }
-      await options.transport.send(formatFrame(frame.id, 'RESULT', fit(text)));
+      await sendFrames(frame.id, 'RESULT', fit(text));
     } catch (error) {
       const denied = error instanceof ApprovalDenied;
       const reason =
@@ -54,14 +62,26 @@ export function createInstinctLink(options: {
           : error instanceof SyntaxError
             ? 'The payload is not valid JSON.'
             : `The request failed: ${error instanceof Error ? error.message : 'unknown error'}`;
-      await options.transport.send(formatFrame(frame.id, 'DENIED', fit(reason))).catch(() => {});
+      await sendFrames(frame.id, 'DENIED', fit(reason)).catch(() => {});
     }
   }
 
   const stop = options.transport.onLine((line) => {
-    const frame = parseFrame(line);
-    const entry = frame ? pending.get(frame.id) : undefined;
-    if (!frame || !entry) return;
+    const first = parseFrame(line);
+    const entry = first ? pending.get(first.id) : undefined;
+    if (!first || !entry) return;
+    if (first.kind === 'MORE') {
+      const parts = more.get(first.id) ?? [];
+      parts.push(first.payload);
+      if (Buffer.byteLength(parts.join('')) > maxMessageBytes) {
+        more.delete(first.id);
+        return;
+      }
+      more.set(first.id, parts);
+      return;
+    }
+    const frame = { ...first, payload: [...(more.get(first.id) ?? []), first.payload].join('') };
+    more.delete(first.id);
     if (frame.kind === 'TEXT') entry.answer(frame.payload);
     else if (frame.kind === 'READ' || frame.kind === 'EDIT' || frame.kind === 'RUN')
       void respond(frame, entry.signal);
@@ -89,11 +109,12 @@ export function createInstinctLink(options: {
       );
     });
     try {
-      await options.transport.send(formatFrame(id, 'ASK', text.replace(/\r?\n/g, '\n')));
+      await sendFrames(id, 'ASK', text);
       return await answer;
     } finally {
       clearTimeout(timer);
       pending.delete(id);
+      more.delete(id);
     }
   }
 

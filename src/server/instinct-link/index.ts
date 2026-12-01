@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import nodePath from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Approver, InstinctTransport } from '../../ports/instinct-link.ts';
 import type { RuntimeContext, RuntimeResult } from '../../ports/agent.ts';
@@ -6,6 +8,40 @@ import { createInstinctLink, type InstinctLink } from './link.ts';
 import { createProjectFiles } from './project-files.ts';
 
 const approvalMillis = 10 * 60_000;
+
+export type LinkMode = 'instinct' | 'nod';
+
+export interface ModeStore {
+  get(): LinkMode;
+  set(mode: LinkMode): void;
+}
+
+export function createModeStore(
+  file: string | undefined,
+  initial: LinkMode = 'instinct',
+): ModeStore {
+  let mode: LinkMode = initial;
+  if (file) {
+    try {
+      const saved = (JSON.parse(readFileSync(file, 'utf8')) as { mode?: unknown }).mode;
+      if (saved === 'instinct' || saved === 'nod') mode = saved;
+    } catch {
+      mode = initial;
+    }
+  }
+  return {
+    get: () => mode,
+    set(next) {
+      if (file) {
+        mkdirSync(nodePath.dirname(file), { recursive: true });
+        const temporary = `${file}.${process.pid}.tmp`;
+        writeFileSync(temporary, JSON.stringify({ mode: next }), { mode: 0o600 });
+        renameSync(temporary, file);
+      }
+      mode = next;
+    },
+  };
+}
 
 export interface PendingApproval {
   code: string;
@@ -72,12 +108,18 @@ export function routesToInstinct(context: RuntimeContext) {
   );
 }
 
-export function createInstinctRoute(options: { link: InstinctLink; approvals: Approvals }) {
+export function createInstinctRoute(options: {
+  link: InstinctLink;
+  approvals: Approvals;
+  mode?: ModeStore;
+  project?: string;
+}) {
+  const mode = options.mode ?? createModeStore(undefined);
   async function runTurn(
     context: RuntimeContext,
     fallback: (context: RuntimeContext) => Promise<RuntimeResult>,
   ): Promise<RuntimeResult> {
-    if (!routesToInstinct(context)) return fallback(context);
+    if (mode.get() !== 'instinct' || !routesToInstinct(context)) return fallback(context);
     options.approvals.setNotify((text) => context.reply(text));
     try {
       const answer = await options.link.ask(context.prompt, context.signal);
@@ -88,7 +130,24 @@ export function createInstinctRoute(options: { link: InstinctLink; approvals: Ap
     }
   }
 
+  const status = () => ({
+    available: true,
+    mode: mode.get(),
+    project: options.project ?? null,
+    approvals: options.approvals.pending(),
+  });
+
   function registerRoutes(app: FastifyInstance) {
+    app.get('/api/instinct-link', async () => status());
+    app.put('/api/instinct-link/mode', async (request, reply) => {
+      const next = (request.body as { mode?: unknown } | null)?.mode;
+      if (next !== 'instinct' && next !== 'nod')
+        return reply.code(400).send({ error: 'Send mode as "instinct" or "nod".' });
+      mode.set(next);
+      if (next === 'nod')
+        for (const item of options.approvals.pending()) options.approvals.decide(item.code, false);
+      return status();
+    });
     app.get('/api/instinct-link/approvals', async () => ({
       approvals: options.approvals.pending(),
     }));
@@ -99,7 +158,7 @@ export function createInstinctRoute(options: { link: InstinctLink; approvals: Ap
         return reply.code(400).send({ error: 'Send decision as "approve" or "deny".' });
       if (!options.approvals.decide(code, decision === 'approve'))
         return reply.code(404).send({ error: 'No pending approval has this code.' });
-      return { ok: true };
+      return status();
     });
   }
 
@@ -109,6 +168,7 @@ export function createInstinctRoute(options: { link: InstinctLink; approvals: Ap
 export async function createInstinctRouteFromEnvironment(
   env: NodeJS.ProcessEnv,
   makeTransport: (command: string, args: string[]) => InstinctTransport,
+  stateFile?: string,
 ) {
   const command = env.NOD_INSTINCT_LINK_COMMAND;
   const root = env.NOD_INSTINCT_LINK_ROOT;
@@ -125,5 +185,10 @@ export async function createInstinctRouteFromEnvironment(
   const approvals = createApprovals();
   const files = await createProjectFiles({ root, approve: approvals.approve });
   const link = createInstinctLink({ transport: makeTransport(command, args), files });
-  return createInstinctRoute({ link, approvals });
+  return createInstinctRoute({
+    link,
+    approvals,
+    mode: createModeStore(stateFile),
+    project: nodePath.basename(root),
+  });
 }

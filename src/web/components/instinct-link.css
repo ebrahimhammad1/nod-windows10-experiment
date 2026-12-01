@@ -1,0 +1,37 @@
+.instinct-mode-toggle {
+  gap: 6px;
+  font-size: 13px;
+}
+.instinct-mode-toggle[data-mode='instinct'] {
+  color: var(--foreground);
+  background: var(--surface-subtle);
+}
+.instinct-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.instinct-approval {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.instinct-approval-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.instinct-approval-body {
+  max-height: 220px;
+  margin: 0 0 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.instinct-approval-actions {
+  display: flex;
+  gap: 8px;
+}
