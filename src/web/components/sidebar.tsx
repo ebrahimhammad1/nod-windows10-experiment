@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LayoutGrid, Moon, Settings, Sun } from './icons';
 import { BrandMark } from './brand';
 import { Tooltip } from './tooltip';
@@ -21,8 +21,10 @@ export function Sidebar({
   onNavigate,
   account,
   actionsRef,
+  chatSessions,
 }: {
   path: string;
+  chatSessions?: ReactNode;
   unreadCount?: number;
   unreadPending?: boolean;
   presence?: 'working' | 'waiting';
@@ -218,6 +220,7 @@ export function Sidebar({
           </span>
         </a>
       </div>
+      {chatSessions && <div className="sidebar-sessions">{chatSessions}</div>}
       <nav className="main-nav" aria-label="Main navigation" id="sidebar-navigation">
         <div className="side-label">Menu</div>
         <ul

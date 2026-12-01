@@ -1,0 +1,202 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pool, cancellationTransaction } from './db.ts';
+import { dataRoot, ownerId } from './config.ts';
+import { refresh } from './events.ts';
+import {
+  abortTurns,
+  activeThread,
+  cancelTurns,
+  lockThread,
+} from './thread.ts';
+import { snapshotAnalytics, type CaptureAnalytics } from './analytics.ts';
+import type { ChatSessionSummary } from '../shared/contracts.ts';
+
+// Custom session names live in a small JSON file under the existing data root,
+// so multiple chats need no database schema change. Everything else about a
+// session is the existing threads/messages rows.
+const namesPath = () => join(dataRoot, 'chat-sessions.json');
+
+async function readNames(): Promise<Record<string, string>> {
+  try {
+    const parsed = JSON.parse(await readFile(namesPath(), 'utf8')) as { names?: unknown };
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.names !== 'object' || !parsed.names)
+      return {};
+    const names: Record<string, string> = {};
+    for (const [id, name] of Object.entries(parsed.names as Record<string, unknown>))
+      if (typeof name === 'string' && name.trim()) names[id] = name;
+    return names;
+  } catch {
+    return {};
+  }
+}
+
+async function writeNames(names: Record<string, string>) {
+  await mkdir(dataRoot, { recursive: true });
+  const target = namesPath();
+  const temporary = `${target}.tmp`;
+  await writeFile(temporary, JSON.stringify({ names }, null, 2));
+  await rename(temporary, target);
+}
+
+const autoName = (text: string | null | undefined) => {
+  const line = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!line) return '';
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
+};
+
+export async function listSessions(): Promise<ChatSessionSummary[]> {
+  const names = await readNames();
+  const { rows } = await pool.query<{
+    id: string;
+    created_at: Date;
+    archived_at: Date | null;
+    message_count: number;
+    last_message_at: Date | null;
+    first_user_text: string | null;
+  }>(
+    `SELECT th.id, th.created_at, th.archived_at,
+       (SELECT count(*)::int FROM messages m WHERE m.thread_id=th.id) AS message_count,
+       (SELECT max(m.created_at) FROM messages m WHERE m.thread_id=th.id) AS last_message_at,
+       (SELECT m.text FROM messages m WHERE m.thread_id=th.id AND m.role='user'
+          AND m.text NOT LIKE '/%' ORDER BY m.created_at, m.id LIMIT 1) AS first_user_text
+     FROM threads th WHERE th.owner_id=$1
+     ORDER BY th.archived_at IS NULL DESC,
+       COALESCE((SELECT max(m.created_at) FROM messages m WHERE m.thread_id=th.id), th.created_at) DESC`,
+    [ownerId],
+  );
+  return rows.map((row) => {
+    const custom = names[row.id];
+    const name = custom ?? autoName(row.first_user_text) ?? '';
+    return {
+      id: row.id,
+      name: name || 'New chat',
+      customName: Boolean(custom),
+      active: row.archived_at === null,
+      createdAt: row.created_at.toISOString(),
+      lastActiveAt: (row.last_message_at ?? row.created_at).toISOString(),
+      messageCount: row.message_count,
+    };
+  });
+}
+
+export async function renameSession(threadId: string, name: string) {
+  const { rows } = await pool.query('SELECT id FROM threads WHERE id=$1 AND owner_id=$2', [
+    threadId,
+    ownerId,
+  ]);
+  if (!rows[0])
+    throw Object.assign(new Error('That chat no longer exists.'), { statusCode: 404 });
+  const names = await readNames();
+  const trimmed = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (trimmed) names[threadId] = trimmed;
+  else delete names[threadId];
+  await writeNames(names);
+  refresh();
+  return { ok: true as const, name: trimmed };
+}
+
+function httpError(message: string, statusCode = 409) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+export async function switchSession(targetThreadId: string, analytics?: CaptureAnalytics) {
+  const capture = snapshotAnalytics(analytics);
+  const result = await cancellationTransaction(
+    async (client) => {
+      const current = await lockThread(client);
+      if (current.id === targetThreadId)
+        return { cancelled: null, previousThreadId: current.id, threadId: current.id };
+      const target = await client.query(
+        'SELECT id FROM threads WHERE id=$1 AND owner_id=$2 AND archived_at IS NOT NULL',
+        [targetThreadId, ownerId],
+      );
+      if (!target.rows[0]) throw httpError('That chat no longer exists.', 404);
+      const cancelled = await cancelTurns(client, current.id, {}, capture);
+      await client.query('UPDATE threads SET archived_at=now(),updated_at=now() WHERE id=$1', [
+        current.id,
+      ]);
+      await client.query('UPDATE threads SET archived_at=NULL,updated_at=now() WHERE id=$1', [
+        targetThreadId,
+      ]);
+      return { cancelled, previousThreadId: current.id, threadId: targetThreadId };
+    },
+    pool,
+  );
+  if (result.cancelled) abortTurns(result.cancelled.ids);
+  refresh();
+  return {
+    ok: true as const,
+    threadId: result.threadId,
+    previousThreadId: result.previousThreadId,
+    browsers: result.cancelled?.browsers ?? [],
+  };
+}
+
+export async function deleteSession(threadId: string, analytics?: CaptureAnalytics) {
+  const capture = snapshotAnalytics(analytics);
+  const result = await cancellationTransaction(
+    async (client) => {
+      const current = await lockThread(client);
+      let cancelled = null;
+      let activeId = current.id;
+      if (threadId === current.id) {
+        cancelled = await cancelTurns(client, current.id, {}, capture);
+        await client.query('UPDATE threads SET archived_at=now(),updated_at=now() WHERE id=$1', [
+          current.id,
+        ]);
+        activeId = (await activeThread(client)).id;
+      }
+      const target = await client.query(
+        'SELECT id, archived_at FROM threads WHERE id=$1 AND owner_id=$2',
+        [threadId, ownerId],
+      );
+      if (!target.rows[0]) throw httpError('That chat no longer exists.', 404);
+      if (target.rows[0].archived_at === null)
+        throw httpError('The active chat cannot be deleted directly.');
+      await client.query('DELETE FROM feedback_drafts WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query('DELETE FROM audio_messages WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query('DELETE FROM approvals WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query('DELETE FROM artifacts WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query(
+        'DELETE FROM turn_events WHERE turn_id IN (SELECT id FROM turns WHERE owner_id=$1 AND thread_id=$2)',
+        [ownerId, threadId],
+      );
+      await client.query('DELETE FROM messages WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query('DELETE FROM turns WHERE owner_id=$1 AND thread_id=$2', [
+        ownerId,
+        threadId,
+      ]);
+      await client.query('DELETE FROM threads WHERE owner_id=$1 AND id=$2', [ownerId, threadId]);
+      return { cancelled, threadId: activeId };
+    },
+    pool,
+  );
+  if (result.cancelled) abortTurns(result.cancelled.ids);
+  const names = await readNames();
+  if (threadId in names) {
+    delete names[threadId];
+    await writeNames(names);
+  }
+  refresh();
+  return {
+    ok: true as const,
+    threadId: result.threadId,
+    browsers: result.cancelled?.browsers ?? [],
+  };
+}

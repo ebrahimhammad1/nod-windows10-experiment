@@ -290,6 +290,15 @@ export interface MessageHistoryPage {
   messages: Message[];
   hasMore: boolean;
 }
+export interface ChatSessionSummary {
+  id: string;
+  name: string;
+  customName: boolean;
+  active: boolean;
+  createdAt: string;
+  lastActiveAt: string;
+  messageCount: number;
+}
 export interface CurrentBrowser {
   browserId: string;
   title: string;

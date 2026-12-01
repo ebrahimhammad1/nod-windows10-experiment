@@ -1,4 +1,12 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrowLeft } from './components/icons';
 import { Chat } from './pages/chat';
 import { Usage } from './pages/usage';
@@ -17,6 +25,9 @@ import { ChatSkeleton } from './components/startup';
 import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
 import { Sidebar } from './components/sidebar';
+import { ChatSessions } from './components/chat-sessions';
+import { useSessions } from './hooks/use-sessions';
+import { post } from './lib/api';
 import { DesktopToolbar } from './components/desktop-toolbar';
 import { DesktopUpdateToast } from './components/desktop-update-toast';
 import { SidebarToggle } from './components/sidebar-toggle';
@@ -108,7 +119,44 @@ function Workspace({
   settings: ReactNode;
   onReturnToMemory?(): void;
 }) {
-  const { state, streams, error, connected, refresh } = useAppState(session.user!.id);
+  const {
+    state,
+    streams,
+    error,
+    connected,
+    refresh,
+    resetConversation,
+    switchConversation,
+    deleteConversation,
+  } = useAppState(session.user!.id);
+  const { sessions, reload: reloadSessions } = useSessions(state);
+  const newChat = useCallback(async () => {
+    if (state) await resetConversation(state.threadId);
+    navigate('/');
+    await reloadSessions();
+  }, [state, resetConversation, reloadSessions]);
+  const openSession = useCallback(
+    async (id: string) => {
+      if (state && id !== state.threadId) await switchConversation(id);
+      navigate('/');
+      await reloadSessions();
+    },
+    [state, switchConversation, reloadSessions],
+  );
+  const renameSession = useCallback(
+    async (id: string, name: string) => {
+      await post(`/api/sessions/${id}/rename`, { name });
+      await reloadSessions();
+    },
+    [reloadSessions],
+  );
+  const deleteSession = useCallback(
+    async (id: string) => {
+      await deleteConversation(id);
+      await reloadSessions();
+    },
+    [deleteConversation, reloadSessions],
+  );
   const unread = useChatUnread(session.user!.id, state);
   useBrowserNotifications(session.user!.id, state);
   useSavedDateFormat();
@@ -217,6 +265,15 @@ function Workspace({
           onNavigate={navigate}
           account={account}
           actionsRef={setMobileActions}
+          chatSessions={
+            <ChatSessions
+              sessions={sessions}
+              onNew={newChat}
+              onOpen={openSession}
+              onRename={renameSession}
+              onDelete={deleteSession}
+            />
+          }
         />
       )}
       <div className="workspace-frame">

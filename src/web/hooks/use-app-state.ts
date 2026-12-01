@@ -133,6 +133,49 @@ export function useAppState(accountId?: string) {
     [advanceThread, cancelStateRead],
   );
 
+  const switchConversation = useCallback(
+    (targetThreadId: string) => {
+      const request = (async () => {
+        requestVersion.current++;
+        cancelStateRead();
+        const result = await post<{ ok: true; threadId: string }>(
+          `/api/sessions/${targetThreadId}/switch`,
+        );
+        if (typeof result.threadId !== 'string' || !result.threadId)
+          throw new Error('The chat could not be opened. Try again.');
+        if (!active.current) return result.threadId;
+        advanceThread(result.threadId);
+        setError('');
+        void refresh();
+        return result.threadId;
+      })();
+      return request;
+    },
+    [advanceThread, cancelStateRead, refresh],
+  );
+
+  const deleteConversation = useCallback(
+    (targetThreadId: string) => {
+      const request = (async () => {
+        requestVersion.current++;
+        cancelStateRead();
+        const result = await api<{ ok: true; threadId: string }>(
+          `/api/sessions/${targetThreadId}`,
+          { method: 'DELETE' },
+        );
+        if (typeof result.threadId !== 'string' || !result.threadId)
+          throw new Error('The chat could not be deleted. Try again.');
+        if (!active.current) return result.threadId;
+        advanceThread(result.threadId);
+        setError('');
+        void refresh();
+        return result.threadId;
+      })();
+      return request;
+    },
+    [advanceThread, cancelStateRead, refresh],
+  );
+
   useEffect(() => {
     active.current = true;
     let subscribed = true;
@@ -224,5 +267,14 @@ export function useAppState(accountId?: string) {
   const streams = Object.fromEntries(
     Object.entries(streamState.active).map(([id, stream]) => [id, stream.text]),
   );
-  return { state, streams, error, connected, refresh, resetConversation };
+  return {
+    state,
+    streams,
+    error,
+    connected,
+    refresh,
+    resetConversation,
+    switchConversation,
+    deleteConversation,
+  };
 }

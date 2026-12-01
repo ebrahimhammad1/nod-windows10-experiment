@@ -44,6 +44,7 @@ import {
   stopThread,
   submitUserMessage,
 } from './thread.ts';
+import { deleteSession, listSessions, renameSession, switchSession } from './sessions.ts';
 import { reactionReplySql } from './turn-chain.ts';
 import { isMessageReaction } from '../shared/emoji.ts';
 import { accessKey, registerLocalAccess } from './access.ts';
@@ -549,10 +550,8 @@ export async function createApp(dependencies: AppDependencies = {}) {
       'web',
     );
   });
-  app.post('/api/conversation/reset', async (request, reply) => {
+  app.post('/api/conversation/reset', async (request) => {
     const capture = snapshotAnalytics(dependencies.analytics);
-    if (!configuration().conversationResetEnabled)
-      return reply.code(404).send({ error: 'Not found.' });
     const { threadId } = z.object({ threadId: z.uuid() }).strict().parse(request.body);
     return audioMessages.pause(async () => {
       const { previousThreadId, browsers, ...reset } = await resetThread(threadId, capture);
@@ -560,6 +559,30 @@ export async function createApp(dependencies: AppDependencies = {}) {
         void dependencies.computer?.discard(id).catch(() => {});
       return reset;
     }, threadId);
+  });
+  app.get('/api/sessions', async () => ({ sessions: await listSessions() }));
+  app.post('/api/sessions/:id/switch', async (request) => {
+    const capture = snapshotAnalytics(dependencies.analytics);
+    const { browsers, ...switched } = await switchSession(
+      z.uuid().parse(request.params.id),
+      capture,
+    );
+    for (const id of [switched.previousThreadId, ...browsers])
+      void dependencies.computer?.discard(id).catch(() => {});
+    return switched;
+  });
+  app.post('/api/sessions/:id/rename', async (request) => {
+    const { name } = z.object({ name: z.string().max(200) }).strict().parse(request.body);
+    return renameSession(z.uuid().parse(request.params.id), name);
+  });
+  app.delete('/api/sessions/:id', async (request) => {
+    const capture = snapshotAnalytics(dependencies.analytics);
+    const { browsers, ...deleted } = await deleteSession(
+      z.uuid().parse(request.params.id),
+      capture,
+    );
+    for (const id of browsers) void dependencies.computer?.discard(id).catch(() => {});
+    return deleted;
   });
   app.post('/api/conversation/restart-context', async (request) => {
     const { threadId, turnId } = z
