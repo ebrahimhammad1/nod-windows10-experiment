@@ -9,10 +9,10 @@ The Instinct link sends your chat messages to your Instinct instead of to a mode
 
 ## Two routes, two jobs
 
-| Route | Owns | Used by |
-| ----- | ---- | ------- |
-| Instinct link (this page) | Talking to Instinct, and Instinct's requests to read, edit or run in the project folder | Plain chat messages you type in Nod's web chat while the link is on |
-| MCP server (`instinct-link-bridge`) | Read-only lookups: memory search, task list, Gmail search | Nod's own model, when the link is off or for background work |
+| Route                               | Owns                                                                                    | Used by                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Instinct link (this page)           | Talking to Instinct, and Instinct's requests to read, edit or run in the project folder | Plain chat messages you type in Nod's web chat while the link is on |
+| MCP server (`instinct-link-bridge`) | Read-only lookups: memory search, task list, Gmail search                               | Nod's own model, when the link is off or for background work        |
 
 The MCP server must not offer an "ask Instinct" tool while the link is on. Asking Instinct goes only through the link, so there is one path for a conversation.
 
