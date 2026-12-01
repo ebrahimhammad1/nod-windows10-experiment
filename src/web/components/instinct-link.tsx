@@ -5,7 +5,6 @@ import { api, errorMessage } from '../lib/api';
 import { pageDataCache } from '../lib/page-data-cache';
 import { ActionMenu, ActionMenuItem } from './action-menu';
 import { Button, Notice } from './ui';
-import './instinct-link.css';
 
 type Mode = 'instinct' | 'nod';
 interface Approval {
