@@ -44,6 +44,12 @@ Every request has an eight-character id.
 
 Nod ignores any line with an unknown id. File requests count only while your message with that id is waiting for an answer. A message longer than one Telegram message is sent as `NOD#<id> MORE <part>` frames followed by the normal final frame. The receiver joins the parts in order. Read results are cut at 64 KB and messages at 1 MB. Telegram may slow down very long messages.
 
+## Share a folder
+
+The composer has a **Share folder** button. It takes one absolute folder path at a time; while it is on, the folder's name sits next to the send control with an X to close it, and a notice above the composer names the folder. Every message you send carries that folder as its scope.
+
+Access is temporary by design. Closing the chip ends it, switching back to the Nod model ends it, and restarting Nod ends it. Nothing about it is saved. Inside the folder, read, edit and run still wait for your approval on each request.
+
 ## Files and commands
 
 - Read lists a folder or reads up to 256 KB of text.

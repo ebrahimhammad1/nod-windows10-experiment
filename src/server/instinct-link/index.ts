@@ -5,7 +5,13 @@ import type { FastifyInstance } from 'fastify';
 import type { Approver, InstinctTransport } from '../../ports/instinct-link.ts';
 import type { RuntimeContext, RuntimeResult } from '../../ports/agent.ts';
 import { LinkFailure, createInstinctLink, type InstinctLink } from './link.ts';
-import { createProjectFiles } from './project-files.ts';
+import { ProjectFileError } from './project-files.ts';
+import {
+  createProjectSession,
+  sessionFiles,
+  type ProjectSession,
+  type SharedProject,
+} from './project-session.ts';
 
 const approvalMillis = 10 * 60_000;
 
@@ -108,6 +114,12 @@ export function routesToInstinct(context: RuntimeContext) {
   );
 }
 
+/** The shared folder travels with every message while it is open, so Instinct knows its scope. */
+export function sharedPrompt(shared: SharedProject | null | undefined, prompt: string) {
+  if (!shared) return prompt;
+  return `Project folder: ${shared.name} at ${shared.path}. Read, edit and run are relative to it and need my approval.\n\n${prompt}`;
+}
+
 export interface Resendable {
   id: string;
   reason: string;
@@ -121,6 +133,7 @@ export function createInstinctRoute(options: {
   approvals: Approvals;
   mode?: ModeStore;
   project?: string;
+  folder?: ProjectSession;
 }) {
   const mode = options.mode ?? createModeStore(undefined);
   let resendable: Resendable | undefined;
@@ -133,7 +146,10 @@ export function createInstinctRoute(options: {
     if (mode.get() !== 'instinct' || !routesToInstinct(context)) return fallback(context);
     options.approvals.setNotify((text) => context.reply(text));
     try {
-      const answer = await options.link.ask(context.prompt, context.signal);
+      const answer = await options.link.ask(
+        sharedPrompt(options.folder?.state(), context.prompt),
+        context.signal,
+      );
       resendable = undefined;
       await context.reply(answer.trim() || 'Instinct answered with an empty message.');
       return { status: 'succeeded' };
@@ -155,7 +171,9 @@ export function createInstinctRoute(options: {
   const status = () => ({
     available: true,
     mode: mode.get(),
-    project: options.project ?? null,
+    project: options.folder?.state()?.name ?? options.project ?? null,
+    shared: options.folder?.state() ?? null,
+    suggested: options.folder?.suggested() ?? null,
     approvals: options.approvals.pending(),
     link: options.link.status(),
     resend: resendable
@@ -175,8 +193,10 @@ export function createInstinctRoute(options: {
       if (next !== 'instinct' && next !== 'nod')
         return reply.code(400).send({ error: 'Send mode as "instinct" or "nod".' });
       mode.set(next);
-      if (next === 'nod')
+      if (next === 'nod') {
+        options.folder?.close();
         for (const item of options.approvals.pending()) options.approvals.decide(item.code, false);
+      }
       return status();
     });
     app.get('/api/instinct-link/approvals', async () => ({
@@ -215,6 +235,28 @@ export function createInstinctRoute(options: {
         resending = false;
       }
     });
+    app.post('/api/instinct-link/folder', async (request, reply) => {
+      if (!options.folder)
+        return reply.code(409).send({ error: 'This Nod build has no Instinct folder to share.' });
+      const path = (request.body as { path?: unknown } | null)?.path;
+      if (typeof path !== 'string' || !path.trim())
+        return reply.code(400).send({ error: 'Send the folder path to share.' });
+      try {
+        await options.folder.open(path);
+      } catch (error) {
+        if (error instanceof ProjectFileError)
+          return reply.code(400).send({ error: error.message });
+        throw error;
+      }
+      return status();
+    });
+    app.delete('/api/instinct-link/folder', async (request, reply) => {
+      if (!options.folder)
+        return reply.code(409).send({ error: 'This Nod build has no Instinct folder to share.' });
+      options.folder.close();
+      for (const item of options.approvals.pending()) options.approvals.decide(item.code, false);
+      return status();
+    });
   }
 
   return { runTurn, registerRoutes };
@@ -238,12 +280,18 @@ export async function createInstinctRouteFromEnvironment(
     args = parsed;
   }
   const approvals = createApprovals();
-  const files = await createProjectFiles({ root, approve: approvals.approve });
-  const link = createInstinctLink({ transport: makeTransport(command, args), files });
+  // The env folder is only suggested in the UI: nothing is shared until the user turns the
+  // mode on, and the share ends with the chat, the switch back to Nod's model, or a restart.
+  const folder = await createProjectSession({ approve: approvals.approve, suggested: root });
+  const link = createInstinctLink({
+    transport: makeTransport(command, args),
+    files: sessionFiles(folder),
+  });
   return createInstinctRoute({
     link,
     approvals,
     mode: createModeStore(stateFile),
+    folder,
     project: nodePath.basename(root),
   });
 }

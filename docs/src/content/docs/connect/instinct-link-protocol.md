@@ -105,6 +105,17 @@ When a request fails or times out, Nod keeps it resendable and the UI shows the 
 - A delivered answer clears the resend state. A failed resend keeps it, with the new reason.
 - Because the id is unchanged, the far side can treat it as the same request rather than a second one.
 
+## Project folder mode
+
+The folder Instinct may touch is chosen in the composer, one at a time, and only while the mode is on.
+
+- **Share folder** opens a small panel: an absolute path, prefilled with `NOD_INSTINCT_LINK_ROOT` when it is set. Sharing validates that the path exists, is a folder, and is not a whole drive.
+- While it is on, the composer shows a chip with the folder's name next to the send control, with an X that closes it. The panel above the composer names the folder too.
+- Every message sent while it is on carries `Project folder: <name> at <path>. Read, edit and run are relative to it and need my approval.` in front of the text, so Instinct always knows its scope.
+- Read, edit and run stay behind Nod's approval buttons. Sharing changes what Instinct may ask for, never who approves it.
+- **Nothing is persisted.** The share is in memory only: closing the chip ends it, switching back to the Nod model ends it (and denies anything waiting), and restarting Nod ends it. There is no standing grant to revoke later.
+- API: `POST /api/instinct-link/folder` with `{"path": "<absolute path>"}` shares, `DELETE /api/instinct-link/folder` closes. `GET /api/instinct-link` returns `shared: {name, path, since} | null` and `suggested`.
+
 ## Connection status
 
 `GET /api/instinct-link` also reports whether the link is alive:

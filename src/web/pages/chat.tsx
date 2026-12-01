@@ -35,6 +35,7 @@ import {
   InstinctLinkPanel,
   InstinctLinkStatus,
   InstinctModePicker,
+  ProjectFolderControl,
 } from '../components/instinct-link';
 import { MessageBubble, WorkLabel, type MessageWork } from '../components/message';
 import { conversationFiles } from '../components/attachment-card';
@@ -2705,6 +2706,7 @@ export function Chat({
               accessory={
                 <>
                   <InstinctModePicker />
+                  <ProjectFolderControl />
                   <EffortPicker />
                 </>
               }

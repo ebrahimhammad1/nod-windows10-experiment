@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Bot, Sparkles } from './icons';
+import { Bot, Folder, Sparkles, X } from './icons';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { pageDataCache } from '../lib/page-data-cache';
 import {
   linkStatusMessage,
+  sharedFolderLabel,
   type LinkApproval,
   type LinkMode,
   type LinkState,
@@ -117,6 +118,134 @@ export function InstinctModePicker() {
         </>
       )}
     </ActionMenu>
+  );
+}
+
+/**
+ * Project-folder mode: share exactly one folder with Instinct from the composer, see its name
+ * next to the send control while it is on, and close it to end access. Nothing is persisted:
+ * closing it, switching to Nod's model or restarting Nod all end it.
+ */
+export function ProjectFolderControl() {
+  const { state, refresh } = useLinkState();
+  const [open, setOpen] = useState(false);
+  const [folderPath, setFolderPath] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!state?.available || state.mode !== 'instinct') return null;
+  const shared = state.shared ?? null;
+
+  async function share() {
+    const wanted = (folderPath || state?.suggested || '').trim();
+    if (!wanted) {
+      setError('Type the folder path to share.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api<LinkState>(`${path}/folder`, {
+        method: 'POST',
+        body: JSON.stringify({ path: wanted }),
+      });
+      pageDataCache.update(path, () => next);
+      setOpen(false);
+      setFolderPath('');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stop() {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api<LinkState>(`${path}/folder`, { method: 'DELETE' });
+      pageDataCache.update(path, () => next);
+    } catch (cause) {
+      setError(errorMessage(cause));
+      void refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (shared)
+    return (
+      <span
+        className="project-chip"
+        data-on="true"
+        title={`Instinct can read, edit and run in ${shared.path}, with your approval, until you close this.`}
+      >
+        <Folder size={14} aria-hidden="true" />
+        <span className="project-chip-name">{sharedFolderLabel(shared)}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="project-chip-close"
+          aria-label={`Stop sharing ${shared.name}`}
+          disabled={busy}
+          onClick={() => void stop()}
+        >
+          <X size={12} aria-hidden="true" />
+        </Button>
+      </span>
+    );
+
+  return (
+    <div className="project-share">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="project-share-button"
+        aria-expanded={open}
+        title="Share one folder with Instinct for this chat only"
+        onClick={() => {
+          setOpen((value) => !value);
+          setFolderPath(state.suggested ?? '');
+        }}
+      >
+        <Folder size={16} aria-hidden="true" />
+        <span>Share folder</span>
+      </Button>
+      {open && (
+        <div
+          className="project-share-panel"
+          role="dialog"
+          aria-label="Share a folder with Instinct"
+        >
+          <p className="project-share-title">Share one folder with Instinct</p>
+          <input
+            className="project-share-input"
+            value={folderPath}
+            aria-label="Folder path"
+            placeholder="/home/you/project"
+            spellCheck={false}
+            onChange={(event) => setFolderPath(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void share();
+            }}
+          />
+          <p className="project-share-note">
+            Read, edit and run stay behind your approval buttons. Access ends when you close it,
+            when you switch back to the Nod model, or when Nod restarts.
+          </p>
+          {error && <p className="project-share-error">{error}</p>}
+          <div className="instinct-approval-actions">
+            <Button type="button" size="sm" disabled={busy} onClick={() => void share()}>
+              {busy ? 'Sharing' : 'Share'}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
