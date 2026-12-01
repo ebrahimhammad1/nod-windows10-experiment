@@ -866,3 +866,12 @@ test('the deferred-tool manifest degrades from purposes to names to nothing and 
   assert.equal(deferredManifest(tools, 200), '');
   assert.equal(deferredManifest([], 131_072), '');
 });
+
+test('the system prompt carries no clock or per-turn data, so it is byte-stable across turns and days', async (t) => {
+  const { systemPrompt } = await import('../src/runtime/prompt.ts');
+  const workspace: any = { path: '/ws', instructions: 'Fixture workspace only.' };
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T10:00:00Z') });
+  const first = systemPrompt(workspace, undefined, undefined);
+  t.mock.timers.setTime(new Date('2026-12-09T23:59:00Z').getTime());
+  assert.equal(systemPrompt(workspace, undefined, undefined), first);
+});
