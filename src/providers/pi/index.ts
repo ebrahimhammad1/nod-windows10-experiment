@@ -36,10 +36,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { createPiModelRuntime } from './models.ts';
-import {
-  promptStructuralComplexity,
-  resolveSelectionEffort,
-} from '../../shared/model-defaults.ts';
+import { promptStructuralComplexity, resolveSelectionEffort } from '../../shared/model-defaults.ts';
 import { createTurnFallback, modelKey } from './fallback.ts';
 import {
   estimateRequestTokens,
@@ -502,6 +499,36 @@ function duplicateResults(pi: ExtensionAPI) {
 }
 
 /**
+ * A model that calls a load-on-demand tool by its own name before it is loaded
+ * gets the runtime's bare "Tool X not found" result, which says nothing about
+ * what to do next. This rewrites exactly that error (only for names that are
+ * real deferred tools) into a corrective one, at context build, so the
+ * originals stay intact in the session store. Nothing is added to a request
+ * that has no such error.
+ */
+function deferredCallErrors(deferredNames: Set<string>) {
+  const rewrite = <T extends { role: string }>(messages: T[]) =>
+    messages.map((message) => {
+      if (message.role !== 'toolResult') return message;
+      const result = message as unknown as ToolResultMessage;
+      if (!result.isError || !deferredNames.has(result.toolName)) return message;
+      if (contentText(result.content) !== `Tool ${result.toolName} not found`) return message;
+      return {
+        ...message,
+        content: [
+          {
+            type: 'text' as const,
+            text: `"${result.toolName}" is a load-on-demand tool and was not loaded, so nothing ran. Call it through nod_tool with {"name":"${result.toolName}","args":{...}}, or load it with nod_tool_search first, then call it again.`,
+          },
+        ],
+      };
+    });
+  return (pi: ExtensionAPI) => {
+    pi.on('context', ({ messages }) => ({ messages: rewrite(messages) }));
+  };
+}
+
+/**
  * Earlier owner envelopes (the owner's retrieval-first design): every owner
  * request arrives wrapped in a per-turn envelope - local-time header, request
  * JSON, and frozen recentConversation / memoryForThisRequest snapshots.
@@ -685,8 +712,7 @@ export function zeroToolCatalog(tools: ToolDefinition[], query: string) {
       // gets a compact validation error to correct against, so definitions
       // never ride any request.
       const parameters = tool.parameters as
-        | { properties?: Record<string, unknown>; required?: string[] }
-        | undefined;
+        { properties?: Record<string, unknown>; required?: string[] } | undefined;
       const entry = {
         name: tool.name,
         description: (tool.description ?? '').slice(0, 160),
@@ -702,6 +728,41 @@ export function zeroToolCatalog(tools: ToolDefinition[], query: string) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 5);
   return { tools: ranked.map((item) => item.entry) };
+}
+
+/**
+ * Manifest of load-on-demand tools for the nod_tool description (idea taken
+ * from Hermes tools/tool_search.py): the model sees which tools exist without
+ * a nod_tool_search round trip. Budget is min(5% of the context window,
+ * manifestMaxTokens) at 4 characters per token and degrades in tiers: name +
+ * short purpose, then names only, then nothing. The listing is rebuilt from
+ * the live tool list and sorted, so the bytes stay identical between requests.
+ */
+const manifestMaxTokens = 1000;
+const manifestPurposeLength = 60;
+
+export function deferredManifest(
+  tools: Array<{ name: string; description?: string; exposure?: string }>,
+  contextWindow: number,
+): string {
+  const deferred = tools
+    .filter((tool) => tool.exposure === 'deferred')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!deferred.length) return '';
+  const budget = Math.min(contextWindow * 0.05, manifestMaxTokens) * 4;
+  const purpose = (text?: string) => {
+    const first = (text ?? '')
+      .split(/(?<=[.!?])\s/)[0]!
+      .replace(/\s+/g, ' ')
+      .trim();
+    return first.length > manifestPurposeLength
+      ? `${first.slice(0, manifestPurposeLength - 1).trimEnd()}…`
+      : first;
+  };
+  const full = deferred.map((tool) => `${tool.name}: ${purpose(tool.description)}`).join('; ');
+  if (full.length <= budget) return full;
+  const names = deferred.map((tool) => tool.name).join(', ');
+  return names.length <= budget ? names : '';
 }
 
 export function createPiAgent(options: {
@@ -885,10 +946,7 @@ export function createPiAgent(options: {
         const quotaKey = turnModels.get(input.turnId) ?? (access ? modelKey(access) : undefined);
         const learned = quotaKey ? knownRequestQuota(quotaKey) : undefined;
         const quotaTokenCap = learned ? Math.max(256, Math.floor(learned.limit / 4)) : Infinity;
-        const maxBytes = Math.min(
-          budget.toolOutput.maxBytes / toolCallCount,
-          quotaTokenCap * 2,
-        );
+        const maxBytes = Math.min(budget.toolOutput.maxBytes / toolCallCount, quotaTokenCap * 2);
         const maxTokens = Math.min(budget.toolOutput.maxTokens / toolCallCount, quotaTokenCap);
         if (
           Buffer.byteLength(text) <= maxBytes &&
@@ -1142,11 +1200,16 @@ export function createPiAgent(options: {
       // every schema. The dispatched call runs through the same mapped
       // definition as a direct call, so the target keeps its companions,
       // bounded output, validation, approvals and execution path.
+      // Opt-in: the listing adds ~250 tokens to every request and pays off only
+      // when the model calls a listed tool without a search round trip.
+      const manifest =
+        process.env.NOD_TOOL_MANIFEST === '1' ? deferredManifest(tools, model.contextWindow) : '';
       tools.push({
         name: 'nod_tool',
         label: 'nod tool',
-        description:
-          'Call one load-on-demand Nod tool by name with its arguments. Use nod_tool_search first to discover a tool and read its schema unless you already know them.',
+        description: `Call one load-on-demand Nod tool by name with its arguments. Use nod_tool_search first to discover a tool and read its schema unless you already know them.${
+          manifest ? ` Available: ${manifest}.` : ''
+        }`,
         parameters: {
           type: 'object',
           properties: {
@@ -1287,6 +1350,9 @@ export function createPiAgent(options: {
               ]
             : []),
           earlierResults(requestStart(manager)),
+          deferredCallErrors(
+            new Set(tools.filter((tool) => tool.exposure === 'deferred').map((tool) => tool.name)),
+          ),
           duplicateResults,
           earlierEnvelopes,
           recentImages,
@@ -1645,13 +1711,16 @@ export function createPiAgent(options: {
             const deadline = Date.now() + outputWait;
             while (Date.now() < deadline) {
               if (input.shouldStop?.()) throw new Error('The turn was stopped.');
-              await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
+              await new Promise((resolve) =>
+                setTimeout(resolve, Math.min(250, deadline - Date.now())),
+              );
             }
           }
         }
         const outputCap = quotaKey ? remainingOutputBudget(quotaKey) : undefined;
         const requestOptions =
-          outputCap !== undefined && (options?.maxTokens === undefined || options.maxTokens > outputCap)
+          outputCap !== undefined &&
+          (options?.maxTokens === undefined || options.maxTokens > outputCap)
             ? { ...options, maxTokens: outputCap }
             : options;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -1689,7 +1758,9 @@ export function createPiAgent(options: {
               const deadline = Date.now() + wait;
               while (Date.now() < deadline) {
                 if (input.shouldStop?.()) throw new Error('The turn was stopped.');
-                await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
+                await new Promise((resolve) =>
+                  setTimeout(resolve, Math.min(250, deadline - Date.now())),
+                );
               }
             }
             continue;
@@ -1722,7 +1793,9 @@ export function createPiAgent(options: {
               const deadline = Date.now() + wait;
               while (Date.now() < deadline) {
                 if (input.shouldStop?.()) throw new Error('The turn was stopped.');
-                await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
+                await new Promise((resolve) =>
+                  setTimeout(resolve, Math.min(250, deadline - Date.now())),
+                );
               }
             }
             continue;
@@ -2001,10 +2074,7 @@ export function createPiAgent(options: {
                   );
                   const lastContent = (last as { content?: unknown } | undefined)?.content;
                   if (process.env.NOD_BENCH_DEBUG)
-                    console.error(
-                      'zero-loop last message:',
-                      JSON.stringify(last)?.slice(0, 400),
-                    );
+                    console.error('zero-loop last message:', JSON.stringify(last)?.slice(0, 400));
                   const reply =
                     typeof lastContent === 'string' || Array.isArray(lastContent)
                       ? contentText(lastContent as never).trim()

@@ -311,12 +311,16 @@ test('the retry-hint parser reads Groq and Gemini pacing text and refuses long w
   assert.equal(retryableRateLimitWait(groq), 8610);
   assert.equal(retryableRateLimitWait(gemini), 11732.249794);
   assert.equal(
-    retryableRateLimitWait('Request too large for model `fixture` on ITPM: Limit 7000, Requested 15463. Please reduce your message size.'),
+    retryableRateLimitWait(
+      'Request too large for model `fixture` on ITPM: Limit 7000, Requested 15463. Please reduce your message size.',
+    ),
     undefined,
     'a 413 oversize rejection carries no hint and must never be retried',
   );
   assert.equal(
-    retryableRateLimitWait('Rate limit reached on requests per day (RPD): Limit 50. Please retry in 6h12m.'),
+    retryableRateLimitWait(
+      'Rate limit reached on requests per day (RPD): Limit 50. Please retry in 6h12m.',
+    ),
     undefined,
     'a daily quota has no seconds hint within the cap and must fail clearly',
   );
@@ -373,15 +377,29 @@ test('a user cancel interrupts the 429 pacing wait instead of hanging', async (t
 
 test('the output clamp spends the remaining minute budget, never the whole limit per request', () => {
   const key = `out-${randomUUID()}`;
-  learnOutputQuota(key, 'Request too large on output tokens per minute (OTPM): Limit 1000, Requested 1232');
+  learnOutputQuota(
+    key,
+    'Request too large on output tokens per minute (OTPM): Limit 1000, Requested 1232',
+  );
   const now = Date.now();
   assert.equal(remainingOutputBudget(key, now), 1000, 'fresh window: full limit');
   noteObservedOutput(key, 600, now);
-  assert.equal(remainingOutputBudget(key, now), 400, 'second request this minute gets the remainder');
+  assert.equal(
+    remainingOutputBudget(key, now),
+    400,
+    'second request this minute gets the remainder',
+  );
   noteObservedOutput(key, 395, now);
-  assert.equal(remainingOutputBudget(key, now), 5, 'a near-exhausted window reports the true remainder');
+  assert.equal(
+    remainingOutputBudget(key, now),
+    5,
+    'a near-exhausted window reports the true remainder',
+  );
   const wait = outputBudgetWaitMs(key, now);
-  assert.ok(wait > 0 && wait <= 60_250, `an exhausted window waits for the next one, got ${wait}ms`);
+  assert.ok(
+    wait > 0 && wait <= 60_250,
+    `an exhausted window waits for the next one, got ${wait}ms`,
+  );
   assert.equal(
     remainingOutputBudget(key, now + 61_000),
     1000,
@@ -392,7 +410,10 @@ test('the output clamp spends the remaining minute budget, never the whole limit
 
 test('a real provider count calibrates the conservative estimate per connection', () => {
   const key = `cal-${randomUUID()}`;
-  learnRequestQuota(key, 'Request too large for model `x` on input tokens per minute (ITPM): Limit 7000, Requested 15463');
+  learnRequestQuota(
+    key,
+    'Request too large for model `x` on input tokens per minute (ITPM): Limit 7000, Requested 15463',
+  );
   const bigContext: any = {
     systemPrompt: 'y'.repeat(20_000),
     messages: [],
@@ -419,7 +440,7 @@ test('a learned output quota clamps max_tokens so the provider stops rejecting o
   // The live free-tier rejection: OTPM Limit 1000, Requested 1232.
   learnOutputQuota(
     `compatible/api_key/${modelId}`,
-    'Request too large for model `fixture-groq` on output tokens per minute (OTPM): Limit 1000, Requested 1232. The request\'s expected output tokens exceed the enforced limit; reduce max_tokens.',
+    "Request too large for model `fixture-groq` on output tokens per minute (OTPM): Limit 1000, Requested 1232. The request's expected output tokens exceed the enforced limit; reduce max_tokens.",
   );
   await session.prompt('hi', []);
   assert.equal(REQUESTS.length, 1);
@@ -462,8 +483,7 @@ test('a nearly exhausted output window waits and never requests a sub-64 remaind
   );
   assert.ok(
     events.some(
-      (event) =>
-        event.type === 'retry' && /per-minute output limit/.test(event.detail ?? ''),
+      (event) => event.type === 'retry' && /per-minute output limit/.test(event.detail ?? ''),
     ),
     'the wait is announced with its real reason',
   );
@@ -540,7 +560,11 @@ test('a gateway-dispatched sandbox tool keeps the runTool wrapper, validation, a
   callIndex = 0;
   REQUESTS.length = 0;
   const runToolNames: string[] = [];
-  const { session, modelId } = await openSession(t, { hugeExec: true, runToolNames, deferTools: true });
+  const { session, modelId } = await openSession(t, {
+    hugeExec: true,
+    runToolNames,
+    deferTools: true,
+  });
   // Learn a per-minute input quota so the quarter-cap (10,000 bytes) forces
   // the 51k sandbox result into the bounded pointer path.
   learnRequestQuota(
@@ -620,12 +644,24 @@ test('a learned limit updates in both directions and expires so it cannot lock a
   const key = `quota-${randomUUID()}`;
   const at = 1_000_000;
   // Learn a strict limit, then a higher one (tier upgrade): newest report wins.
-  learnRequestQuota(key, 'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 7000, Requested 15463', at);
+  learnRequestQuota(
+    key,
+    'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 7000, Requested 15463',
+    at,
+  );
   assert.equal(knownRequestQuota(key, at)?.limit, 7000);
-  learnRequestQuota(key, 'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 12000, Requested 15463', at + 1000);
+  learnRequestQuota(
+    key,
+    'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 12000, Requested 15463',
+    at + 1000,
+  );
   assert.equal(knownRequestQuota(key, at + 1000)?.limit, 12000);
   // And a stricter one (plan downgrade): newest wins downward too.
-  learnRequestQuota(key, 'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 5000, Requested 15463', at + 2000);
+  learnRequestQuota(
+    key,
+    'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 5000, Requested 15463',
+    at + 2000,
+  );
   assert.equal(knownRequestQuota(key, at + 2000)?.limit, 5000);
   // After the TTL the learned limit expires: the next request proceeds and
   // either succeeds or re-learns the current limit from the provider.
@@ -635,7 +671,11 @@ test('a learned limit updates in both directions and expires so it cannot lock a
 test('the preflight refusal states the estimate basis and the re-check path', () => {
   const key = `quota-${randomUUID()}`;
   const at = 1_000_000;
-  learnRequestQuota(key, 'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 100, Requested 15463', at);
+  learnRequestQuota(
+    key,
+    'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 100, Requested 15463',
+    at,
+  );
   const error = quotaPreflightError(
     key,
     { messages: [{ role: 'user', content: 'x'.repeat(10_000), timestamp: 0 }] } as never,
@@ -650,8 +690,14 @@ test('the preflight refusal states the estimate basis and the re-check path', ()
 test('a refused connection is probed every interval, so an upgrade is picked up within minutes', () => {
   const key = `quota-${randomUUID()}`;
   const at = 1_000_000;
-  learnRequestQuota(key, 'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 100, Requested 15463', at);
-  const context = { messages: [{ role: 'user', content: 'x'.repeat(10_000), timestamp: 0 }] } as never;
+  learnRequestQuota(
+    key,
+    'Request too large for model `qwen-x` on tokens per minute (ITPM): Limit 100, Requested 15463',
+    at,
+  );
+  const context = {
+    messages: [{ role: 'user', content: 'x'.repeat(10_000), timestamp: 0 }],
+  } as never;
   // Immediately after the rejection the retry is refused locally (no probe yet).
   assert.ok(quotaPreflightError(key, context, at + 60_000));
   // After one probe interval the next request goes through to the provider:
@@ -663,7 +709,11 @@ test('a refused connection is probed every interval, so an upgrade is picked up 
 
 test('the nod_tool gateway calls a deferred tool without declaring it', async (t) => {
   responders = [
-    callReply('nod_tool', { name: 'memory', args: { action: 'memory_find', args: { query: 'x' } } }, 'call_g'),
+    callReply(
+      'nod_tool',
+      { name: 'memory', args: { action: 'memory_find', args: { query: 'x' } } },
+      'call_g',
+    ),
     textReply('done'),
   ];
   callIndex = 0;
@@ -674,7 +724,9 @@ test('the nod_tool gateway calls a deferred tool without declaring it', async (t
   assert.ok(executed.includes('memory'), 'the gateway dispatched to memory');
   for (const [index, request] of REQUESTS.entries())
     assert.ok(
-      !(request.tools ?? []).map((tool: any) => tool.function?.name ?? tool.name).includes('memory'),
+      !(request.tools ?? [])
+        .map((tool: any) => tool.function?.name ?? tool.name)
+        .includes('memory'),
       `memory must never be declared (request ${index})`,
     );
   await session.dispose();
@@ -718,7 +770,11 @@ test('tools loaded on demand are evicted at the next owner turn', async (t) => {
 test('a model that calls the gateway with wrong args recovers from the corrective error', async (t) => {
   responders = [
     callReply('nod_tool', { name: 'memory', args: { action: 'remember everything' } }, 'call_bad'),
-    callReply('nod_tool', { name: 'memory', args: { action: 'memory_find', args: { query: 'x' } } }, 'call_good'),
+    callReply(
+      'nod_tool',
+      { name: 'memory', args: { action: 'memory_find', args: { query: 'x' } } },
+      'call_good',
+    ),
     textReply('done'),
   ];
   callIndex = 0;
@@ -774,4 +830,39 @@ test('minimal loadout declares five tools and reaches sandbox tools through the 
   assert.match(resultMessage, /"role":"tool"/, 'a tool result came back');
   assert.doesNotMatch(resultMessage, /isError|Invalid|not one/, 'the sandbox call succeeded');
   await session.dispose();
+});
+
+test('a direct call to a not-yet-loaded deferred tool returns a corrective error, not the bare not-found text', async (t) => {
+  responders = [
+    callReply('memory', { action: 'memory_find', args: { query: 'x' } }, 'call_m'),
+    textReply('done'),
+  ];
+  callIndex = 0;
+  REQUESTS.length = 0;
+  const { session, executed } = await openSession(t);
+  await session.prompt('check my memory for x', []);
+  const result = JSON.stringify(REQUESTS[1].messages.at(-1));
+  assert.deepEqual(executed, []);
+  assert.ok(result.includes('load-on-demand tool'), result);
+  assert.ok(result.includes('nod_tool'), result);
+  assert.ok(!result.includes('not found'), result);
+  await session.dispose();
+});
+
+test('the deferred-tool manifest degrades from purposes to names to nothing and stays stable', async () => {
+  const { deferredManifest } = await import('../src/providers/pi/index.ts');
+  const tools = Array.from({ length: 40 }, (_, index) => ({
+    name: `tool_${String(index).padStart(2, '0')}`,
+    description: `Does thing number ${index} for the owner. Second sentence is dropped.`,
+    exposure: index < 30 ? 'deferred' : 'direct',
+  }));
+  const full = deferredManifest(tools, 131_072);
+  assert.ok(full.includes('tool_00: Does thing number 0 for the owner.'));
+  assert.ok(!full.includes('tool_35'), 'direct tools are not listed');
+  assert.ok(!full.includes('Second sentence'));
+  assert.equal(deferredManifest([...tools].reverse(), 131_072), full);
+  const names = deferredManifest(tools, 3_000);
+  assert.ok(names.startsWith('tool_00, tool_01') && !names.includes(':'));
+  assert.equal(deferredManifest(tools, 200), '');
+  assert.equal(deferredManifest([], 131_072), '');
 });
