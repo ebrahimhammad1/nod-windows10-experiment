@@ -7,9 +7,9 @@ const defaultAnswerMillis = 5 * 60_000;
 const resultBytes = 64 * 1024;
 const recentLimit = 8;
 
-// The stdio adapter answers its own failures with a TEXT frame ("Instinct link failed: ...")
-// so Nod never waits on a bridge that cannot reach Telegram. The link turns that answer back
-// into a failure, which is what makes the resend state in the UI possible.
+/* The stdio adapter answers its own failures with a TEXT frame ("Instinct link failed: ..."),
+   so Nod never waits on a bridge that cannot reach Telegram. The link turns that answer back
+   into a failure, which is what makes the resend state in the UI possible. */
 const bridgeFailurePrefix = 'Instinct link failed:';
 
 export type LinkFailureReason = 'timeout' | 'bridge' | 'transport' | 'aborted' | 'unknown';

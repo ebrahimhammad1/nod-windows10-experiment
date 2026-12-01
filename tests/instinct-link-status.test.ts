@@ -1,6 +1,6 @@
-// Connection status and resend for the Instinct link. Everything here runs without
-// Telegram, without a browser and without Nod's model: a fake transport stands in for
-// the bridge process, exactly like the existing instinct-link suite.
+/* Connection status and resend for the Instinct link. Everything here runs without Telegram,
+   without a browser and without Nod's model: a fake transport stands in for the bridge
+   process, exactly like the existing instinct-link suite. */
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
