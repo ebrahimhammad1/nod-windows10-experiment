@@ -18,11 +18,17 @@ export function createStdioTransport(options: {
   });
   const listeners = new Set<(line: string) => void>();
   let failure: Error | undefined;
+  let failedAt = Date.now();
+  const startedAt = Date.now();
+  const fail = (error: Error) => {
+    failure ??= error;
+    failedAt = Date.now();
+  };
   child.on('error', (error) => {
-    failure = new Error(`The Instinct bridge process failed: ${error.message}`);
+    fail(new Error(`The Instinct bridge process failed: ${error.message}`));
   });
   child.on('exit', (code) => {
-    failure ??= new Error(`The Instinct bridge process exited with code ${code}.`);
+    fail(new Error(`The Instinct bridge process exited with code ${code}.`));
   });
   child.stdin.on('error', () => {});
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -38,6 +44,11 @@ export function createStdioTransport(options: {
     onLine(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    state() {
+      return failure
+        ? { state: 'unreachable' as const, detail: failure.message, at: failedAt }
+        : { state: 'connected' as const, detail: '', at: startedAt };
     },
     async close() {
       listeners.clear();

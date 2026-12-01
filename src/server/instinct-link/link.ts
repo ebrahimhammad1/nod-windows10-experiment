@@ -5,6 +5,39 @@ import { ApprovalDenied, ProjectFileError, type ProjectFiles } from './project-f
 
 const defaultAnswerMillis = 5 * 60_000;
 const resultBytes = 64 * 1024;
+const recentLimit = 8;
+
+// The stdio adapter answers its own failures with a TEXT frame ("Instinct link failed: ...")
+// so Nod never waits on a bridge that cannot reach Telegram. The link turns that answer back
+// into a failure, which is what makes the resend state in the UI possible.
+const bridgeFailurePrefix = 'Instinct link failed:';
+
+export type LinkFailureReason = 'timeout' | 'bridge' | 'transport' | 'aborted' | 'unknown';
+
+export class LinkFailure extends Error {
+  readonly requestId: string;
+  readonly reason: LinkFailureReason;
+
+  constructor(message: string, requestId: string, reason: LinkFailureReason) {
+    super(message);
+    this.name = 'LinkFailure';
+    this.requestId = requestId;
+    this.reason = reason;
+  }
+}
+
+export interface LinkHealth {
+  state: 'connected' | 'unreachable';
+  detail: string;
+  at: number;
+}
+
+export interface InstinctLink {
+  ask(text: string, signal: AbortSignal, onRequestId?: (id: string) => void): Promise<string>;
+  resend(requestId: string, signal: AbortSignal): Promise<string>;
+  status(): LinkHealth;
+  close(): Promise<void>;
+}
 
 function fit(text: string) {
   if (Buffer.byteLength(text) <= resultBytes) return text;
@@ -15,19 +48,21 @@ function fit(text: string) {
   return `${cut}\n(cut: ${Buffer.byteLength(text)} bytes in total)`;
 }
 
-export interface InstinctLink {
-  ask(text: string, signal: AbortSignal): Promise<string>;
-  close(): Promise<void>;
-}
-
 export function createInstinctLink(options: {
   transport: InstinctTransport;
   files: ProjectFiles;
   answerMillis?: number;
   newId?: () => string;
+  now?: () => number;
 }): InstinctLink {
   const pending = new Map<string, { answer: (text: string) => void; signal: AbortSignal }>();
   const more = new Map<string, string[]>();
+  const recent = new Map<string, { text: string; at: number }>();
+  const now = options.now ?? (() => Date.now());
+  let health: LinkHealth = { state: 'connected', detail: '', at: now() };
+  const mark = (state: LinkHealth['state'], detail: string) => {
+    health = { state, detail, at: now() };
+  };
   const sendFrames = async (
     id: string,
     kind: Parameters<typeof chunkFrames>[1],
@@ -87,9 +122,8 @@ export function createInstinctLink(options: {
       void respond(frame, entry.signal);
   });
 
-  async function ask(text: string, signal: AbortSignal) {
+  async function request(id: string, text: string, signal: AbortSignal) {
     signal.throwIfAborted();
-    const id = newId();
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), options.answerMillis ?? defaultAnswerMillis);
     const either = AbortSignal.any([signal, timeout.signal]);
@@ -101,8 +135,10 @@ export function createInstinctLink(options: {
           reject(
             signal.aborted
               ? signal.reason
-              : new Error(
+              : new LinkFailure(
                   'Instinct did not answer in time. The request may still arrive later; it will be ignored.',
+                  id,
+                  'timeout',
                 ),
           ),
         { once: true },
@@ -110,7 +146,20 @@ export function createInstinctLink(options: {
     });
     try {
       await sendFrames(id, 'ASK', text);
-      return await answer;
+      const reply = await answer;
+      if (reply.startsWith(bridgeFailurePrefix)) {
+        const detail = reply.slice(bridgeFailurePrefix.length).trim();
+        mark('unreachable', detail || 'The Instinct bridge reported a failure.');
+        throw new LinkFailure(reply, id, 'bridge');
+      }
+      mark('connected', '');
+      return reply;
+    } catch (error) {
+      if (error instanceof LinkFailure) throw error;
+      if (signal.aborted) throw error;
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      mark('unreachable', detail);
+      throw new LinkFailure(detail, id, 'transport');
     } finally {
       clearTimeout(timer);
       pending.delete(id);
@@ -118,8 +167,38 @@ export function createInstinctLink(options: {
     }
   }
 
+  async function ask(text: string, signal: AbortSignal, onRequestId?: (id: string) => void) {
+    const id = newId();
+    recent.set(id, { text, at: now() });
+    for (const key of recent.keys()) {
+      if (recent.size <= recentLimit) break;
+      recent.delete(key);
+    }
+    onRequestId?.(id);
+    return request(id, text, signal);
+  }
+
+  async function resend(requestId: string, signal: AbortSignal) {
+    const entry = recent.get(requestId);
+    if (!entry)
+      throw new LinkFailure(
+        'That request is no longer waiting to be resent. Send the message again.',
+        requestId,
+        'unknown',
+      );
+    return request(requestId, entry.text, signal);
+  }
+
+  function status(): LinkHealth {
+    const transport = options.transport.state?.();
+    if (transport?.state === 'unreachable') return transport;
+    return health;
+  }
+
   return {
     ask,
+    resend,
+    status,
     async close() {
       stop();
       pending.clear();

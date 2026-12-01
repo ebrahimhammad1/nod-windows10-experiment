@@ -35,3 +35,32 @@
   display: flex;
   gap: 8px;
 }
+.instinct-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.instinct-status[data-state='unreachable'] {
+  color: var(--danger, #b42318);
+  border-color: color-mix(in srgb, var(--danger, #b42318) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger, #b42318) 8%, var(--surface));
+}
+.instinct-status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.instinct-resend-note {
+  align-self: center;
+  font-size: 12px;
+  opacity: 0.75;
+}

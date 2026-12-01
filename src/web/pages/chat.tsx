@@ -31,7 +31,11 @@ import { ChatTools } from '../components/chat-tools';
 import { ServiceLogo } from '../components/service-logo';
 import { Composer, type ComposerHandle, type ComposerSendResult } from '../components/composer';
 import { EffortPicker } from '../components/effort-picker';
-import { InstinctLinkPanel, InstinctModePicker } from '../components/instinct-link';
+import {
+  InstinctLinkPanel,
+  InstinctLinkStatus,
+  InstinctModePicker,
+} from '../components/instinct-link';
 import { MessageBubble, WorkLabel, type MessageWork } from '../components/message';
 import { conversationFiles } from '../components/attachment-card';
 import { ArtifactWorkspace } from '../components/artifact-drawer';
@@ -2689,6 +2693,7 @@ export function Chat({
               remove it in <a href="/usage">Usage</a>, or ask Nod here.
             </Notice>
           )}
+          <InstinctLinkStatus />
           <InstinctLinkPanel />
           <div
             onInputCapture={() => {

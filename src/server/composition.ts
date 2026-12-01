@@ -3471,7 +3471,13 @@ async function initializeApplication(
   localFiles.registerRoutes(app);
   if (instinctRoute) instinctRoute.registerRoutes(app);
   else
-    app.get('/api/instinct-link', async () => ({ available: false, mode: 'nod', approvals: [] }));
+    app.get('/api/instinct-link', async () => ({
+      available: false,
+      mode: 'nod',
+      approvals: [],
+      link: { state: 'unreachable', detail: 'The Instinct link is not configured.', at: 0 },
+      resend: null,
+    }));
   computerUse.registerRoutes(app);
   personal.registerRoutes(app);
   scheduleIdeas.registerRoutes(app);

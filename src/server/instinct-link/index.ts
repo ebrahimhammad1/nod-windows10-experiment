@@ -4,7 +4,7 @@ import nodePath from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Approver, InstinctTransport } from '../../ports/instinct-link.ts';
 import type { RuntimeContext, RuntimeResult } from '../../ports/agent.ts';
-import { createInstinctLink, type InstinctLink } from './link.ts';
+import { LinkFailure, createInstinctLink, type InstinctLink } from './link.ts';
 import { createProjectFiles } from './project-files.ts';
 
 const approvalMillis = 10 * 60_000;
@@ -108,6 +108,14 @@ export function routesToInstinct(context: RuntimeContext) {
   );
 }
 
+export interface Resendable {
+  id: string;
+  reason: string;
+  message: string;
+  at: number;
+  reply: (text: string) => Promise<unknown>;
+}
+
 export function createInstinctRoute(options: {
   link: InstinctLink;
   approvals: Approvals;
@@ -115,6 +123,9 @@ export function createInstinctRoute(options: {
   project?: string;
 }) {
   const mode = options.mode ?? createModeStore(undefined);
+  let resendable: Resendable | undefined;
+  let resending = false;
+
   async function runTurn(
     context: RuntimeContext,
     fallback: (context: RuntimeContext) => Promise<RuntimeResult>,
@@ -123,8 +134,19 @@ export function createInstinctRoute(options: {
     options.approvals.setNotify((text) => context.reply(text));
     try {
       const answer = await options.link.ask(context.prompt, context.signal);
+      resendable = undefined;
       await context.reply(answer.trim() || 'Instinct answered with an empty message.');
       return { status: 'succeeded' };
+    } catch (error) {
+      if (error instanceof LinkFailure && !context.signal.aborted)
+        resendable = {
+          id: error.requestId,
+          reason: error.reason,
+          message: error.message,
+          at: Date.now(),
+          reply: (text: string) => context.reply(text),
+        };
+      throw error;
     } finally {
       options.approvals.setNotify(undefined);
     }
@@ -135,6 +157,15 @@ export function createInstinctRoute(options: {
     mode: mode.get(),
     project: options.project ?? null,
     approvals: options.approvals.pending(),
+    link: options.link.status(),
+    resend: resendable
+      ? {
+          id: resendable.id,
+          reason: resendable.reason,
+          message: resendable.message,
+          at: resendable.at,
+        }
+      : null,
   });
 
   function registerRoutes(app: FastifyInstance) {
@@ -159,6 +190,30 @@ export function createInstinctRoute(options: {
       if (!options.approvals.decide(code, decision === 'approve'))
         return reply.code(404).send({ error: 'No pending approval has this code.' });
       return status();
+    });
+    app.post('/api/instinct-link/resend', async (request, reply) => {
+      const id = (request.body as { id?: unknown } | null)?.id;
+      if (typeof id !== 'string' || !/^[a-f0-9]{8,32}$/.test(id))
+        return reply.code(400).send({ error: 'Send the id of the request to resend.' });
+      const entry = resendable;
+      if (!entry || entry.id !== id)
+        return reply.code(404).send({ error: 'That request is no longer waiting to be resent.' });
+      if (resending) return reply.code(409).send({ error: 'A resend is already running.' });
+      resending = true;
+      try {
+        const answer = await options.link.resend(id, new AbortController().signal);
+        resendable = undefined;
+        await entry.reply(answer.trim() || 'Instinct answered with an empty message.');
+        return status();
+      } catch (error) {
+        if (error instanceof LinkFailure)
+          resendable = { ...entry, reason: error.reason, message: error.message, at: Date.now() };
+        return reply
+          .code(502)
+          .send({ error: error instanceof Error ? error.message : 'The resend failed.' });
+      } finally {
+        resending = false;
+      }
     });
   }
 

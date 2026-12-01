@@ -3,28 +3,39 @@ import { Bot, Sparkles } from './icons';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { pageDataCache } from '../lib/page-data-cache';
+import {
+  linkStatusMessage,
+  type LinkApproval,
+  type LinkMode,
+  type LinkState,
+} from '../lib/instinct-status';
 import { ActionMenu, ActionMenuItem } from './action-menu';
 import { Button, Notice } from './ui';
 
-type Mode = 'instinct' | 'nod';
-interface Approval {
-  code: string;
-  kind: 'edit' | 'run';
-  summary: string;
-}
-interface LinkState {
-  available: boolean;
-  mode: Mode;
-  project?: string | null;
-  approvals: Approval[];
-}
+type Mode = LinkMode;
+type Approval = LinkApproval;
 
 const path = '/api/instinct-link';
 const pollMillis = 2000;
 
 function useLinkState() {
   const page = usePageData<LinkState>(path);
-  return { state: page.data, refresh: page.refresh };
+  return { state: page.data, error: page.error, refresh: page.refresh };
+}
+
+/**
+ * Shows a dead link instead of a chat that silently never answers: either Nod's own
+ * backend cannot be reached, or the Instinct bridge behind it is down.
+ */
+export function InstinctLinkStatus() {
+  const { state, error } = useLinkState();
+  const message = linkStatusMessage(state, error);
+  if (!message) return null;
+  return (
+    <p className="instinct-status" data-state="unreachable" role="status">
+      {message}
+    </p>
+  );
 }
 
 export function InstinctModePicker() {
@@ -125,6 +136,23 @@ export function InstinctLinkPanel() {
 
   if (!state?.available || !instinct) return null;
 
+  async function resend(id: string) {
+    setBusy('resend');
+    setError('');
+    try {
+      const next = await api<LinkState>(`${path}/resend`, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+      pageDataCache.update(path, () => next);
+    } catch (cause) {
+      setError(errorMessage(cause));
+      void refresh();
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function decide(code: string, decision: 'approve' | 'deny') {
     setBusy(code);
     setError('');
@@ -144,10 +172,29 @@ export function InstinctLinkPanel() {
 
   return (
     <div className="instinct-panel">
-      <Notice kind="info">
-        Instinct is answering this chat. No model runs in Nod.
-        {state.project ? ` Project folder: ${state.project}.` : ''}
-      </Notice>
+      {state.link?.state !== 'unreachable' && (
+        <Notice kind="info">
+          Instinct is answering this chat. No model runs in Nod.
+          {state.project ? ` Project folder: ${state.project}.` : ''}
+        </Notice>
+      )}
+      {state.resend && (
+        <Notice kind="error">
+          {state.resend.message}
+          <div className="instinct-approval-actions">
+            <Button
+              size="sm"
+              disabled={busy === 'resend'}
+              onClick={() => void resend(state.resend!.id)}
+            >
+              {busy === 'resend' ? 'Resending' : 'Resend'}
+            </Button>
+            <small className="instinct-resend-note">
+              Resend sends the same request id, so nothing is asked twice.
+            </small>
+          </div>
+        </Notice>
+      )}
       {error && (
         <Notice kind="error" onDismiss={() => setError('')}>
           {error}
