@@ -14,3 +14,7 @@ dist/
 *.log
 coverage/
 .astro/
+
+# Python bytecode from the bridge tests
+__pycache__/
+*.pyc
